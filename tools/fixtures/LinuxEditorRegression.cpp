@@ -13,6 +13,9 @@
 #include "../../src/IncludeGraph.h"
 #include "Scintilla.h"
 #include "ScintillaWidget.h"
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -1074,15 +1077,22 @@ void run(const fs::path& home)
     }
     // Wayland compositors report clipboard changes only to the window with keyboard focus,
     // and headless compositors without a keyboard never grant it. X11 reports them regardless.
-    gtk_window_present(frame);
-    for (auto deadline = g_get_monotonic_time() + 3 * G_TIME_SPAN_SECOND;
-         !gtk_window_is_active(frame) && g_get_monotonic_time() < deadline;)
+    bool skipClipboardHistory = false;
+#ifdef GDK_WINDOWING_WAYLAND
+    if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(frame))))
     {
-        while (g_main_context_iteration(nullptr, FALSE)) {}
-        g_usleep(5000);
+        gtk_window_present(frame);
+        for (auto deadline = g_get_monotonic_time() + 3 * G_TIME_SPAN_SECOND;
+             !gtk_window_is_active(frame) && g_get_monotonic_time() < deadline;)
+        {
+            while (g_main_context_iteration(nullptr, FALSE)) {}
+            g_usleep(5000);
+        }
+        skipClipboardHistory = !gtk_window_is_active(frame);
     }
-    if (!gtk_window_is_active(frame))
-        std::cerr << "Skipped clipboard history check: the display did not give the editor keyboard focus.\n";
+#endif
+    if (skipClipboardHistory)
+        std::cerr << "Skipped clipboard history check: the Wayland compositor did not give the editor keyboard focus.\n";
     else
     {
         auto* clipboard = gtk_widget_get_clipboard(GTK_WIDGET(frame), GDK_SELECTION_CLIPBOARD);
