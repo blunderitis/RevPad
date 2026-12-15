@@ -2,18 +2,19 @@
 
 ## Unreleased
 
-- Windows keeps the original tab open until the destination window accepts the transfer, including when opening a new window. Moving unsaved changes to an already open file no longer discards the edits.
+## v1.9
+
+- Open or drop multiple workspace folders and switch between them using the foldable headers. RevPad restores the list on startup and removes folders that no longer exist.
+- On Wayland desktops such as GNOME, the editor window keeps its size between launches.
+- The Apple Silicon app bundles Cppcheck 2.22.0 and its standard library configuration for C/C++ Code Review.
+- Code Review now finds tracked edits when Git uses `diff.noprefix`. Git change highlighting uses the same 8 MiB and 150,000-line limits across platforms.
+- Windows keeps the original tab open until the destination window accepts it. Moving unsaved changes to an already open file no longer discards the edits.
 - Windows stops background work when closing a workspace or cancelling a search. The `/wait` option keeps waiting through copies and reloads of an open tab.
-- Fixed adjacent and zero-width Replace All matches, nested folding, and tab conversion in Windows. The desktop ports now share these editing commands and function discovery.
+- Windows handles adjacent and zero-width Replace All matches, nested folds and tab conversion consistently with Linux and macOS. The three platforms also share function discovery.
 - Windows handles repeated and nonconsecutive snippet fields and skips incomplete placeholders. You can close the plugin manager while the plugin list downloads.
 - RevPad checks saved undo and redo positions before restoring them and ignores corrupt history. Tab and indent widths outside 1–32 are ignored.
-- Code Review now identifies tracked edits even when Git is configured with `diff.noprefix`. Git change highlighting uses the same 8 MiB and 150,000-line limits across ports.
 
-- On Linux Wayland desktops such as GNOME, the editor window keeps its size between launches instead of growing each time it opens.
-
-- Open or drop multiple workspace folders and switch between their foldable headers. RevPad restores the list on startup and silently prunes missing folders.
-
-- The Apple Silicon app bundles Cppcheck 2.22.0 and its standard library configuration for C/C++ Code Review.
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v1.9 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v1.9/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v1.9/tools/BuildLinuxReviewEngine.sh).
 
 ## v1.8
 
