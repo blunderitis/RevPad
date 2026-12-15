@@ -488,12 +488,12 @@ void CFileTree::Refresh(HTREEITEM refreshRoot, bool force /*= false*/, bool expa
         for (auto it = files.rbegin(); it != files.rend(); ++it)
         {
             const auto& path = *it;
-            auto item = std::make_unique<FileTreeItem>();
-            item->path = path;
+            auto file = std::make_unique<FileTreeItem>();
+            file->path = path;
             auto start = m_path.size();
             if (start < path.size() && IsFolderSeparator(path[start])) ++start;
-            item->displayPath = path.substr(start);
-            data->data.push_back(std::move(item));
+            file->displayPath = path.substr(start);
+            data->data.push_back(std::move(file));
         }
         ApplyListing(std::move(data), expanding);
         return;

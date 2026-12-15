@@ -31,7 +31,7 @@ bool convert(Scintilla::ScintillaCall& editor, bool toSpaces)
     bool preserveQuoted = lexer != SCLEX_XML && lexer != SCLEX_HTML;
     bool changed = false;
     bool escaped = false;
-    char quote = 0;
+    int quote = 0;
     Scintilla::Position column = 0;
     for (Scintilla::Position pos = 0; pos < editor.Length();)
     {

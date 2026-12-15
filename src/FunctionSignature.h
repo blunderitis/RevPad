@@ -21,6 +21,8 @@
 #include "../ext/scintilla/include/ScintillaStructures.h"
 #include <algorithm>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace FunctionSignature
@@ -96,19 +98,22 @@ Scintilla::Status ForEach(Scintilla::ScintillaCall& editor, const std::string& p
     {
         if (editor.FindTextFull(flags, &search) < 0)
             return editor.statusLastCall;
-        auto start = search.chrgText.cpMin;
+        const auto start = search.chrgText.cpMin;
         const auto end = search.chrgText.cpMax;
-        while (start < end && std::string_view("\r\n;} \t").find(editor.CharAt(start)) != std::string_view::npos)
-            ++start;
         auto signature = editor.StringOfRange({start, end});
-        Normalize(signature, trim);
-        std::string name, label;
-        if (ParseSignature(signature, name, label))
-            visit(start, std::move(name), std::move(label));
+        const auto offset = signature.find_first_not_of("\r\n;} \t");
+        if (offset != signature.npos)
+        {
+            signature.erase(0, offset);
+            Normalize(signature, trim);
+            std::string name, label;
+            if (ParseSignature(signature, name, label))
+                visit(start + static_cast<Scintilla::Position>(offset), std::move(name), std::move(label));
+        }
 
         if (end >= search.chrg.cpMax)
             break;
-        search.chrg.cpMin = end == search.chrgText.cpMin ? editor.PositionAfter(end) : end;
+        search.chrg.cpMin = end == start ? editor.PositionAfter(end) : end;
     }
     return Scintilla::Status::Ok;
 }

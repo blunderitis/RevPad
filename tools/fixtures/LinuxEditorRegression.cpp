@@ -122,6 +122,15 @@ void checkEditing(Scintilla::ScintillaCall& editor)
     check(names == std::vector<std::string>{"a", "b"}, "Adjacent function declarations were skipped");
     FunctionSignature::ForEach(editor, "$", {}, [&](auto, auto, auto) { check(false, "Empty function listed"); });
 
+    editor.SetText("é;}  named()");
+    Scintilla::Position definition = -1;
+    FunctionSignature::ForEach(editor, R"([;} ]+[a-z]+\(\))", {}, [&](auto pos, auto name, auto) {
+        if (name == "named")
+            definition = pos;
+    });
+    check(definition >= 0 && editor.StringOfRange({definition, editor.Length()}) == "named()",
+          "Function navigation included a separator or lost the UTF-8 byte offset");
+
     editor.SetText("outer\ninner\nbody\nend");
     Folding::ensureStyled(editor);
     using Scintilla::FoldLevel;
