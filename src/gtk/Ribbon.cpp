@@ -196,7 +196,8 @@ std::string shortcutLabel(const Command& command)
     if (!*command.keys)
         return {};
     std::string first(command.keys);
-    first = first.substr(0, first.find('|'));
+    if (auto alternative = first.find('|'); alternative != first.npos)
+        first.resize(alternative);
     guint key;
     GdkModifierType modifiers;
     gtk_accelerator_parse(first.c_str(), &key, &modifiers);

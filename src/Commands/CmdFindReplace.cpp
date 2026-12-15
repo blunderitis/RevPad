@@ -17,6 +17,9 @@
 
 #include "stdafx.h"
 #include "CmdFindReplace.h"
+#include "../ReplaceAll.h"
+#include "../FunctionSignature.h"
+#include <sstream>
 #include "RevPad.h"
 #include "ScintillaWnd.h"
 #include "UnicodeUtils.h"
@@ -63,6 +66,7 @@ namespace
 {
 constexpr int          TIMER_INFOSTRING                 = 100;
 constexpr int          TIMER_SUGGESTION                 = 101;
+constexpr int          TIMER_SEARCHRESULTS              = 102;
 constexpr unsigned int SF_SEARCHSUBFOLDERS              = 1;
 constexpr unsigned int SF_SEARCHFORFUNCTIONS            = 2;
 // Limit the max search results so as not to crash by running out of memory or allowed memory.
@@ -86,110 +90,18 @@ constexpr auto         PROGRESS_UPDATE_INTERVAL         = std::chrono::seconds(3
 constexpr size_t       MAX_DATA_BATCH_SIZE              = 1000;
 constexpr auto         MATCH_COLOR                      = RGB(0xFF, 0, 0); // Red.
 
-// A couple of functions here are similar to those in CmdFunctions.cpp.
-// Code sharing is possible but for now the preference is not to do that
-// to keep unrelated modules unconnected.
-
-// Find the name of the function from its definition.
-bool                   ParseSignature(std::wstring& name, const std::wstring& sig)
+std::vector<std::wstring> searchPatterns(const std::wstring& patterns)
 {
-    // Look for a ( of perhaps void x::f(whatever)
-    auto bracePos = sig.find(L'(');
-    if (bracePos != std::wstring::npos)
+    std::wistringstream input(patterns);
+    std::vector<std::wstring> result;
+    std::wstring pattern;
+    while (std::getline(input, pattern, L';'))
     {
-        auto   wPos = sig.find_last_of(L"\t :,.", bracePos - 1, 5);
-        size_t sPos = (wPos == std::wstring::npos) ? 0 : wPos + 1;
-
-        // Functions returning pointer or reference will feature these symbols
-        // before the name. Ignore them. This logic is a bit C language based.
-        while (sPos < bracePos && (sig[sPos] == L'*' || sig[sPos] == L'&' || sig[sPos] == L'^'))
-            ++sPos;
-        name.assign(sig, sPos, bracePos - sPos);
-        CStringUtils::trim(name);
+        CStringUtils::trim(pattern);
+        if (!pattern.empty())
+            result.push_back(std::move(pattern));
     }
-    else
-        name.clear();
-    return !name.empty();
-}
-
-void Normalize(CSearchResult& sr)
-{
-    std::wstring normalized        = sr.lineText;
-    bool         bLastCharWasSpace = false;
-    size_t       sLen              = 0;
-    for (sptr_t i = 0; i < static_cast<sptr_t>(sr.lineText.size()); ++i)
-    {
-        switch (sr.lineText[i])
-        {
-            case ' ':
-            {
-                if (!bLastCharWasSpace)
-                {
-                    normalized[sLen++] = ' ';
-                }
-                else
-                {
-                    if (i < sr.posInLineEnd)
-                        --sr.posInLineEnd;
-                    if (i < sr.posInLineStart)
-                        --sr.posInLineStart;
-                }
-                bLastCharWasSpace = true;
-            }
-            break;
-            // remove carriage return and '{'
-            case '\r':
-            case '{':
-                if (i < sr.posInLineEnd)
-                    --sr.posInLineEnd;
-                if (i < sr.posInLineStart)
-                    --sr.posInLineStart;
-                bLastCharWasSpace = false;
-                break;
-            // replace newlines and tabs with spaces
-            case '\n':
-            case '\t':
-                normalized[sLen++] = ' ';
-                bLastCharWasSpace  = false;
-                break;
-            default:
-                normalized[sLen++] = sr.lineText[i];
-                bLastCharWasSpace  = false;
-                break;
-        }
-    }
-    sr.lineText.assign(normalized, 0, sLen);
-}
-
-// Given "a,b" or "a  ,  b"  or "a,b ," or "a,,b" this routine will yield v[0] "a", v[1] "b" for all.
-// In summary: discards leading and trailing spaces and trailing delimiters and 0 length fields.
-void split(std::vector<std::wstring>& v, const std::wstring& s, wchar_t delimiter, bool append = false)
-{
-    if (!append)
-        v.clear();
-
-    bool         delimited = false;
-    const size_t sl        = s.length();
-    for (size_t b = 0, e = 0; b != sl; b = delimited ? e + 1 : e)
-    {
-        delimited = false;
-        for (e = b; e < sl; ++e) // Try to find the delimiter.
-        {
-            if (s[e] == delimiter)
-            {
-                delimited = true;
-                break;
-            }
-        }
-        while (b < e && s[b] == L' ') // Skip leading.
-            ++b;
-        size_t te = e;
-        while (te > b && s[te - 1] == L' ') // Skip trailing.
-            --te;
-        size_t l = te - b;
-        if (l > 0) // Ignore empty fields.
-            v.emplace_back(s, b, l);
-    }
+    return result;
 }
 
 // Will work with vector or deque.
@@ -234,7 +146,7 @@ void adjustFindString(Scintilla::FindOption searchFlags)
             // so replace it with ($|\n|\r\n|\n\r)
             // note: this can be removed once std::regex_constants::syntax_option_type::multiline
             // is implemented!
-            g_findString = g_findString.substr(0, g_findString.size() - 1);
+            g_findString.pop_back();
             g_findString += "(?=$|\\n|\\r\\n|\\n\\r)";
         }
     }
@@ -245,7 +157,8 @@ CFindReplaceDlg::CFindReplaceDlg(void* obj)
     , ICommand(obj)
     , m_searchWnd(g_hRes)
 {
-    m_maxSearchResults = static_cast<int>(CIniSettings::Instance().GetInt64(L"searchreplace", L"maxsearchresults", MAX_SEARCHRESULTS));
+    const auto limit = CIniSettings::Instance().GetInt64(L"searchreplace", L"maxsearchresults", MAX_SEARCHRESULTS);
+    m_maxSearchResults = limit > 0 && limit <= INT_MAX ? static_cast<size_t>(limit) : MAX_SEARCHRESULTS;
 }
 
 std::wstring CFindReplaceDlg::GetCurrentDocumentFolder() const
@@ -384,6 +297,8 @@ LRESULT CFindReplaceDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM 
             m_open = wParam != FALSE;
             break;
         case WM_DESTROY:
+            OnClose();
+            CTheme::Instance().RemoveRegisteredCallback(m_themeCallbackId);
             SaveSettings();
             break;
         case WM_INITDIALOG:
@@ -438,14 +353,19 @@ LRESULT CFindReplaceDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM 
         case WM_COMMAND:
             return DoCommand(LOWORD(wParam), HIWORD(wParam));
         case WM_TIMER:
-            if (wParam == TIMER_INFOSTRING)
+            if (wParam == TIMER_SEARCHRESULTS)
+            {
+                KillTimer(*this, TIMER_SEARCHRESULTS);
+                OnSearchResultsReady();
+            }
+            else if (wParam == TIMER_INFOSTRING)
             {
                 KillTimer(*this, TIMER_INFOSTRING);
                 Clear(IDC_SEARCHINFO);
             }
             break;
         case WM_THREADRESULTREADY:
-            OnSearchResultsReady(wParam != 0);
+            OnSearchResultsReady();
             break;
         case WM_NOTIFY:
             switch (wParam)
@@ -606,7 +526,7 @@ void CFindReplaceDlg::DoInitDialog(HWND hwndDlg)
     // wants to set that itself and having the app persist it's own
     // changes is confusing in the circumstances.
     auto exclusions = CIniSettings::Instance().GetString(L"searchreplace", L"excludedfolders", L".git;.svn");
-    split(m_excludedFolders, exclusions, L';');
+    m_excludedFolders = searchPatterns(exclusions);
     SetDlgItemText(hwndDlg, IDC_EXCLUDEFOLDERS, exclusions);
     bool searchSubFolders = true; // CIniSettings::Instance().GetInt64(L"searchreplace", L"searchsubfolders", 1LL) != 0LL;
     Button_SetCheck(GetDlgItem(*this, IDC_SEARCHSUBFOLDERS), searchSubFolders ? BST_CHECKED : BST_UNCHECKED);
@@ -841,7 +761,7 @@ LRESULT CFindReplaceDlg::GetListItemDispInfo(NMLVDISPINFO* pDispInfo) const
             return 0;
         pDispInfo->item.pszText[0] = 0;
         int itemIndex              = pDispInfo->item.iItem;
-        if (itemIndex >= static_cast<int>(m_searchResults.size()))
+        if (itemIndex < 0 || itemIndex >= static_cast<int>(m_searchResults.size()))
             return 0;
 
         std::wstring sTemp;
@@ -915,8 +835,7 @@ LRESULT CFindReplaceDlg::DrawListItemWithMatches(NMLVCUSTOMDRAW* pLVCD)
 {
     HWND      hListControl = pLVCD->nmcd.hdr.hwndFrom;
     const int itemIndex    = static_cast<int>(pLVCD->nmcd.dwItemSpec);
-    assert(itemIndex >= 0 && itemIndex < static_cast<int>(m_searchResults.size()));
-    if (/*m_ThreadsRunning ||*/ itemIndex >= static_cast<int>(m_searchResults.size()))
+    if (itemIndex < 0 || itemIndex >= static_cast<int>(m_searchResults.size()))
         return CDRF_DODEFAULT;
 
     const CSearchResult& searchResult  = m_searchResults[itemIndex];
@@ -1575,17 +1494,6 @@ void CFindReplaceDlg::DoReplace(int id)
         wrapCount = Scintilla().WrapCount(lineStart);
     bool bReplaceOnlyInSelection = (lineStart != lineEnd || (wrapCount > 1 && selEnd - selStart > 20)) && (id == IDC_REPLACEALLBTN);
 
-    if (bReplaceOnlyInSelection)
-    {
-        Scintilla().SetTargetStart(selStart);
-        Scintilla().SetTargetEnd(selEnd);
-    }
-    else
-    {
-        Scintilla().SetTargetStart(id == IDC_REPLACEBTN ? selStart : 0);
-        Scintilla().SetTargetEnd(Scintilla().Length());
-    }
-
     std::wstring findText    = GetDlgItemText(IDC_SEARCHCOMBO).get();
     std::wstring replaceText = GetDlgItemText(IDC_REPLACECOMBO).get();
     UpdateSearchStrings(findText);
@@ -1623,56 +1531,32 @@ void CFindReplaceDlg::DoReplace(int id)
             }
         }
     }
-    else
+    else if (id == IDC_REPLACEALLBTN)
     {
         Scintilla().SetSearchFlags(g_searchFlags);
-        sptr_t findRet = -1;
-        Scintilla().BeginUndoAction();
-        do
+        replaceCount = Search::replaceAll(Scintilla(), g_findString, sReplaceString,
+                                          bReplaceOnlyInSelection ? selStart : 0,
+                                          bReplaceOnlyInSelection ? selEnd : Scintilla().Length());
+    }
+    else if (!Scintilla().ReadOnly())
+    {
+        Scintilla().SetSearchFlags(g_searchFlags);
+        Scintilla().SetTargetRange(selStart, Scintilla().Length());
+        auto found = Scintilla().SearchInTarget(g_findString);
+        if (found == -1)
         {
-            findRet = Scintilla().SearchInTarget(g_findString.length(), g_findString.c_str());
-            // note: our regex search implementation returns -2 if the regex is invalid
-            if (findRet == -1 && id == IDC_REPLACEBTN)
-            {
-                SetInfoText(IDS_FINDRETRYWRAP);
-                // Retry from the start of the doc.
-                Scintilla().SetTargetStart(0);
-                Scintilla().SetTargetEnd(Scintilla().CurrentPos());
-                findRet = Scintilla().SearchInTarget(g_findString.length(), g_findString.c_str());
-            }
-            if (findRet >= 0)
-            {
-                if ((g_searchFlags & Scintilla::FindOption::RegExp) != Scintilla::FindOption::None)
-                    Scintilla().ReplaceTargetRE(sReplaceString.length(), sReplaceString.c_str());
-                else
-                    Scintilla().ReplaceTarget(sReplaceString.length(), sReplaceString.c_str());
-
-                ++replaceCount;
-                auto targetStart = Scintilla().TargetStart();
-                auto targetEnd   = Scintilla().TargetEnd();
-                if (id == IDC_REPLACEBTN)
-                    Center(targetStart, targetEnd);
-                if (sReplaceString.empty() || (targetEnd > targetStart && (targetStart != targetEnd) && !g_findString.contains('$')))
-                    Scintilla().SetTargetStart(targetEnd);
-                else
-                    Scintilla().SetTargetStart(targetEnd + 1);
-                if (bReplaceOnlyInSelection)
-                {
-                    auto newSelEnd = selEnd + static_cast<Scintilla::Position>(sReplaceString.length()) - static_cast<Scintilla::Position>(g_findString.length());
-                    if (newSelEnd > Scintilla().Length())
-                        newSelEnd = Scintilla().Length();
-                    Scintilla().SetTargetEnd(newSelEnd);
-                }
-                else
-                {
-                    auto docLen = Scintilla().Length();
-                    Scintilla().SetTargetEnd(docLen);
-                    if (docLen == targetEnd)
-                        break;
-                }
-            }
-        } while (id == IDC_REPLACEALLBTN && findRet >= 0);
-        Scintilla().EndUndoAction();
+            SetInfoText(IDS_FINDRETRYWRAP);
+            Scintilla().SetTargetRange(0, Scintilla().CurrentPos());
+            found = Scintilla().SearchInTarget(g_findString);
+        }
+        if (found >= 0)
+        {
+            Scintilla().BeginUndoAction();
+            Search::replaceTarget(Scintilla(), sReplaceString);
+            Scintilla().EndUndoAction();
+            Center(Scintilla().TargetStart(), Scintilla().TargetEnd());
+            ++replaceCount;
+        }
     }
     if (id == IDC_REPLACEALLBTN || id == IDC_REPLACEALLINTABSBTN)
     {
@@ -1976,16 +1860,12 @@ void CFindReplaceDlg::DoSearchAll(int id)
         if (GetDlgItem(*this, IDC_EXCLUDEFOLDERS))
         {
             std::wstring exclusions = GetDlgItemText(IDC_EXCLUDEFOLDERS).get();
-            split(m_excludedFolders, exclusions, L';');
+            m_excludedFolders = searchPatterns(exclusions);
             CIniSettings::Instance().SetString(L"searchreplace", L"excludedfolders", exclusions.c_str());
         }
         UpdateSearchFolderStrings(searchFolder);
         std::wstring              filesString = GetDlgItemText(IDC_SEARCHFILES).get();
-        std::vector<std::wstring> filesToFind;
-        // If searching for specific files or terms in those files, we need the file list.
-        // ';' is perhaps not as natural as ',', but Windows Common Dialog Box Controls use ';'
-        // as separator so we do too.
-        split(filesToFind, filesString, L';');
+        const auto filesToFind = searchPatterns(filesString);
         // Don't save invalid or empty file sets.
         if (filesToFind.size() > 0)
             UpdateSearchFilesStrings(filesString);
@@ -1996,12 +1876,31 @@ void CFindReplaceDlg::DoSearchAll(int id)
         UpdateMatchCount(false);
         FocusOn(IDC_FINDRESULTS);
         m_threadsRunning = true;
-        // Start a new thread to search all files.
-        std::thread(&CFindReplaceDlg::SearchThread,
-                    this, id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind)
-            .detach();
-        // Operation will be completed in OnSearchResultsReady which will be
-        // called in the UI thread so screens results can be updated etc.
+        m_searchError.clear();
+        try
+        {
+            m_searchThread = std::thread([this, id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind] {
+                try
+                {
+                    SearchThread(id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind);
+                }
+                catch (const std::exception& error)
+                {
+                    // A partially scanned file may have matches without a completed path entry.
+                    m_pendingSearchResults.clear();
+                    m_pendingFoundPaths.clear();
+                    m_searchError = CUnicodeUtils::StdGetUnicode(error.what());
+                }
+                auto now = std::chrono::steady_clock::now();
+                NewData(now, true);
+            });
+        }
+        catch (const std::system_error& error)
+        {
+            m_threadsRunning = false;
+            EnableControls(true);
+            SetDlgItemText(*this, IDC_SEARCHINFO, CUnicodeUtils::StdGetUnicode(error.what()).c_str());
+        }
     }
     else
     {
@@ -2078,7 +1977,8 @@ void CFindReplaceDlg::SearchThread(int id, const std::wstring& searchPath, const
     // We need a Scintilla object created on the same thread as it will be used,
     // that's why we can't use the m_searchWnd object.
     auto searchWnd = std::make_unique<CScintillaWnd>(g_hRes);
-    searchWnd->InitScratch(g_hRes);
+    if (!searchWnd->InitScratch(g_hRes))
+        throw std::runtime_error("Cannot initialize the search editor.");
 
     CDirFileEnum enumerator(searchPath);
     bool         bIsDir = false;
@@ -2088,7 +1988,7 @@ void CFindReplaceDlg::SearchThread(int id, const std::wstring& searchPath, const
 
     // Note that on some versions of Windows, e.g. Window 7, paths like "*.cpp" will
     // actually match "*.cpp*" which is strange but it's seems a quirk of the OS not CDirFileEnum.
-    while (enumerator.NextFile(path, &bIsDir, searchSubFoldersFlag) && !m_bStop)
+    while (!m_bStop && enumerator.NextFile(path, &bIsDir, searchSubFoldersFlag))
     {
         if (bIsDir)
         {
@@ -2152,30 +2052,6 @@ void CFindReplaceDlg::SearchThread(int id, const std::wstring& searchPath, const
             }
         }
     }
-    NewData(timeOfLastProgressUpdate, true);
-
-    m_threadsRunning = false;
-}
-
-void CFindReplaceDlg::AcceptData()
-{
-    std::unique_lock<std::mutex> lk(m_waitingDataMutex);
-    auto                         dataReadyPred = [&]() { return m_dataReady; };
-    m_dataExchangeCondition.wait(lk, dataReadyPred);
-    // Patch up the index so it's makes sense in the list it is
-    // appending into rather than the list it moving from.
-    for (auto& item : m_pendingSearchResults)
-        item.pathIndex += m_foundPaths.size();
-    moveAppend(m_searchResults, m_pendingSearchResults);
-    // Enable this if something suspect occurs.
-    // for (const auto& item : m_pendingSearchResults)
-    // if (item.pathIndex < 0 || item.pathIndex >= m_foundPaths.size())
-    // APPVERIFY(false);
-    moveAppend(m_foundPaths, m_pendingFoundPaths);
-
-    m_dataAccepted = true;
-    lk.unlock();
-    m_dataExchangeCondition.notify_one();
 }
 
 void CFindReplaceDlg::SearchDocument(
@@ -2183,6 +2059,8 @@ void CFindReplaceDlg::SearchDocument(
     const std::string& searchFor, Scintilla::FindOption searchFlags, unsigned int exSearchFlags,
     SearchResults& searchResults, SearchPaths& foundPaths)
 {
+    if (!doc.m_document || !searchWnd.Scintilla().IsValid())
+        return;
     bool searchForFunctions = (exSearchFlags & SF_SEARCHFORFUNCTIONS) != 0;
 
     auto wSearchFor         = CUnicodeUtils::StdGetUnicode(searchFor);
@@ -2205,10 +2083,9 @@ void CFindReplaceDlg::SearchDocument(
                 .SetReadOnly(false);
         searchWnd.Scintilla().SetDocPointer(nullptr););
 
-    Sci_TextToFind ttf = {0};
-    ttf.chrg.cpMin     = 0;
-    ttf.chrg.cpMax     = static_cast<Sci_PositionCR>(searchWnd.Scintilla().Length());
+    Scintilla::TextToFindFull ttf{{0, searchWnd.Scintilla().Length()}, searchFor.c_str(), {}};
     std::string funcRegex;
+    std::vector<std::string> trimTokens;
     if (searchForFunctions)
     {
         auto lang = doc.GetLanguage();
@@ -2220,16 +2097,13 @@ void CFindReplaceDlg::SearchDocument(
         if (funcRegex.empty())
             return;
         ttf.lpstrText = funcRegex.c_str();
+        trimTokens = CLexStyles::Instance().GetFunctionRegexTrimForLang(lang);
     }
-    else
-        ttf.lpstrText = searchFor.c_str();
 
-    std::wstring funcName;
     sptr_t       findRet = -1;
-    std::string  line; // Reduce memory re-allocations by keeping this out of the loop.
     do
     {
-        findRet = searchWnd.Scintilla().FindText(searchFlags, &ttf);
+        findRet = searchWnd.Scintilla().FindTextFull(searchFlags, &ttf);
         if (findRet >= 0)
         {
             CSearchResult result;
@@ -2242,81 +2116,59 @@ void CFindReplaceDlg::SearchDocument(
             result.posBegin = ttf.chrgText.cpMin;
             result.posEnd   = ttf.chrgText.cpMax;
             char c          = static_cast<char>(searchWnd.Scintilla().CharAt(result.posBegin));
-            while (c == '\n' || c == '\r')
+            while (result.posBegin < result.posEnd && (c == '\n' || c == '\r'))
             {
                 ++result.posBegin;
                 c = static_cast<char>(searchWnd.Scintilla().CharAt(result.posBegin));
             }
             result.line  = searchWnd.Scintilla().LineFromPosition(result.posBegin);
             auto linePos = searchWnd.Scintilla().PositionFromLine(result.line);
+            bool matched = true;
             if (searchForFunctions)
             {
-                result.lineText = CUnicodeUtils::StdGetUnicode(searchWnd.GetTextRange(ttf.chrgText.cpMin, ttf.chrgText.cpMax));
-                size_t lineSize = result.lineText.length();
-                while (lineSize > 0 && (result.lineText[lineSize - 1] == L'\n' || result.lineText[lineSize - 1] == L'\r'))
-                    --lineSize;
-                result.lineText.resize(lineSize);
-                result.posInLineStart = 0;
-                result.posInLineEnd   = 0;
-            }
-            else
-            {
-                result.posInLineStart = linePos >= 0 ? result.posBegin - linePos : 0;
-                result.posInLineEnd   = linePos >= 0 ? ttf.chrgText.cpMax - linePos : 0;
-                auto matchLen         = result.posInLineEnd - result.posInLineStart;
-                auto lineSize         = searchWnd.Scintilla().LineLength(result.line);
-                line.resize(lineSize);
-                searchWnd.Scintilla().GetLine(result.line, line.data());
-                // remove EOLs
-                while (lineSize > 0 && (line[lineSize - 1] == '\n' || line[lineSize - 1] == '\r'))
-                    --lineSize;
-                line.resize(lineSize);
-                result.lineText                = CUnicodeUtils::StdGetUnicode(line, false);
-                // adjust the line positions: Scintilla uses utf8, but utf8 converted to
-                // utf16 can have different char sizes so the positions won't match anymore
-                result.posInLineStart          = UTF8Helper::UTF16PosFromUTF8Pos(line.c_str(), result.posInLineStart);
-                result.posInLineEnd            = UTF8Helper::UTF16PosFromUTF8Pos(line.c_str(), result.posInLineEnd);
-                lineSize                       = result.posInLineEnd - result.posInLineStart;
-                constexpr int maxResultLineLen = 255;
-                if (static_cast<sptr_t>(result.lineText.size()) > max(lineSize + 40, maxResultLineLen))
+                auto signature = searchWnd.Scintilla().StringOfRange({result.posBegin, result.posEnd});
+                FunctionSignature::Normalize(signature, trimTokens);
+                result.lineText = CUnicodeUtils::StdGetUnicode(signature);
+                if (!searchFor.empty())
                 {
-                    auto index      = max(0, (int)result.posInLineStart - (maxResultLineLen - matchLen - 40));
-                    result.lineText = (index ? L"... " : L"") + result.lineText.substr(index, maxResultLineLen);
-                    result.lineText.shrink_to_fit();
-                    if (index)
-                        index -= 4; // adjust for the "... " we inserted at the beginning
-                    result.posInLineStart -= index;
-                    result.posInLineEnd -= index;
+                    std::string name, label;
+                    matched = FunctionSignature::ParseSignature(signature, name, label) &&
+                              wcswildicmp(wSearchFor.c_str(), CUnicodeUtils::StdGetUnicode(name).c_str()) != 0;
                 }
             }
-
-            // When searching for functions, we have to narrow the match down by name ourselves.
-            bool matched = false;
-            if (!searchForFunctions)
-                matched = true;
             else
             {
-                Normalize(result);
-                // The set of regexp expressions we use to find functions
-                // don't allow us to identify a specifically named function.
-                // They just find any function definitions.
-                // To narrow down to a particular function name means doing that ourselves.
-                // We allow the user to use guess roughly the name by supporting
-                // * and ? regular expressions but offering any other options seems excessive.
-                // And by sticking to just * and ? means we can enable the use of these
-                // by default without requiring the "use regexp" checkbox to be checked
-                // because a function name can't include * or ? so the meaning
-                // of those two characters is never ambiguous.
-                if (searchFor.empty())
-                    matched = true;
-                else
+                // Scintilla positions are bytes. The preview and its highlights use UTF-16
+                // code units, and a multiline match ends at the edge of this preview.
+                auto& editor = searchWnd.Scintilla();
+                const auto lineEnd = editor.LineEndPosition(result.line);
+                const auto start = std::clamp(result.posBegin, linePos, lineEnd);
+                const auto end = std::clamp(result.posEnd, start, lineEnd);
+                result.lineText = CUnicodeUtils::StdGetUnicode(editor.StringOfRange({linePos, lineEnd}), false);
+                const auto length = static_cast<sptr_t>(result.lineText.size());
+                result.posInLineStart = (std::min)(length, editor.CountCodeUnits(linePos, start));
+                result.posInLineEnd = (std::min)(length, editor.CountCodeUnits(linePos, end));
+
+                constexpr sptr_t previewLength = 255;
+                constexpr sptr_t contextAfter = 40;
+                constexpr std::wstring_view prefix = L"... ";
+                const auto matchLength = result.posInLineEnd - result.posInLineStart;
+                if (length > (std::max)(previewLength, matchLength + contextAfter))
                 {
-                    if (ParseSignature(funcName, result.lineText))
+                    const auto before = (std::max)(sptr_t{0}, previewLength - matchLength - contextAfter);
+                    const auto offset = (std::max)(sptr_t{0}, result.posInLineStart - before);
+                    result.lineText = result.lineText.substr(offset, previewLength);
+                    result.posInLineStart -= offset;
+                    result.posInLineEnd = (std::min)(result.posInLineEnd - offset, previewLength);
+                    if (offset)
                     {
-                        matched = wcswildicmp(wSearchFor.c_str(), funcName.c_str()) != 0;
+                        result.lineText.insert(0, prefix);
+                        result.posInLineStart += prefix.size();
+                        result.posInLineEnd += prefix.size();
                     }
                 }
             }
+
             if (matched)
             {
                 if (!docID.IsValid())
@@ -2326,9 +2178,16 @@ void CFindReplaceDlg::SearchDocument(
                     break;
             }
 
-            if (ttf.chrg.cpMin >= ttf.chrgText.cpMax)
+            auto next = ttf.chrgText.cpMax;
+            if (ttf.chrgText.cpMin == next)
+            {
+                if (next >= ttf.chrg.cpMax)
+                    break;
+                next = searchWnd.Scintilla().PositionAfter(next);
+            }
+            if (next <= ttf.chrg.cpMin)
                 break;
-            ttf.chrg.cpMin = ttf.chrgText.cpMax + 1;
+            ttf.chrg.cpMin = next;
         }
     } while (findRet >= 0 && !m_bStop);
 }
@@ -2337,80 +2196,34 @@ void CFindReplaceDlg::NewData(
     std::chrono::steady_clock::time_point& timeOfLastProgressUpdate,
     bool                                   finished)
 {
-    // Only async functions that should be doing this.
-    assert(m_searchType == IDC_FINDALLINDIR || m_searchType == IDC_FINDFILES);
-    std::chrono::steady_clock::time_point timeNow                     = std::chrono::steady_clock::now();
-    std::chrono::steady_clock::duration   durationSinceLastDataUpdate = timeNow - timeOfLastProgressUpdate;
-    // Exchange data if we are finished or we have batched enough data
-    // or it has been a while since we reported any data and we have some to report.
-    if (finished ||
-        m_pendingSearchResults.size() >= MAX_DATA_BATCH_SIZE ||
-        (durationSinceLastDataUpdate >= PROGRESS_UPDATE_INTERVAL && (m_pendingFoundPaths.size() > 0 || m_pendingSearchResults.size() > 0)))
-    {
-        // Hopefully safe to touch the size field.
-        if (m_searchResults.size() >= m_maxSearchResults)
-            finished = true;
-        // NOTE!! It's essential that data isn't sent to the client until
-        // it's a full contained unit, i.e. search results must be complete
-        // for a given file. Otherwise the file indexes won't match/fixup properly
-        // when they are moved from the pending results to the real results.
-        timeOfLastProgressUpdate = timeNow;
-        {
-            std::lock_guard<std::mutex> lk(m_waitingDataMutex);
-            m_dataReady = true;
-        }
-        m_dataExchangeCondition.notify_one();
-        SendMessage(*this, WM_THREADRESULTREADY, finished ? static_cast<WPARAM>(1) : static_cast<WPARAM>(0), static_cast<LPARAM>(0));
+    const auto now = std::chrono::steady_clock::now();
+    if (!finished && m_pendingSearchResults.size() < MAX_DATA_BATCH_SIZE &&
+        (m_pendingSearchResults.empty() || now - timeOfLastProgressUpdate < PROGRESS_UPDATE_INTERVAL))
+        return;
+    timeOfLastProgressUpdate = now;
 
-        {
-            std::unique_lock<std::mutex> lk(m_waitingDataMutex);
-            auto                         dataAcceptedPred = [&]() { return this->m_dataAccepted; };
-            m_dataExchangeCondition.wait(lk, dataAcceptedPred);
-            m_dataAccepted = false;
-            m_dataReady    = false;
-        }
-        assert(m_pendingSearchResults.empty());
-        assert(m_pendingFoundPaths.empty());
-    }
+    // Publish complete files together. The worker must never wait for the UI during shutdown.
+    std::lock_guard lock(m_waitingDataMutex);
+    auto& batch = m_batches.emplace_back();
+    batch.results.swap(m_pendingSearchResults);
+    batch.paths.swap(m_pendingFoundPaths);
+    batch.finished = finished;
+    if (m_batches.size() == 1 && !PostMessage(*this, WM_THREADRESULTREADY, 0, 0))
+        SetTimer(*this, TIMER_SEARCHRESULTS, USER_TIMER_MINIMUM, nullptr);
 }
 
 int CFindReplaceDlg::ReplaceDocument(CDocument& doc, const std::string& sFindString, const std::string& sReplaceString, Scintilla::FindOption searchFlags) const
 {
-    m_searchWnd.Scintilla().SetStatus(Scintilla::Status::Ok); // reset error status
-    m_searchWnd.Scintilla().ClearAll();
-    m_searchWnd.Scintilla().SetDocPointer(doc.m_document);
-    m_searchWnd.Scintilla().SetTargetStart(0);
-    m_searchWnd.Scintilla().SetSearchFlags(searchFlags);
-    m_searchWnd.Scintilla().SetTargetEnd(m_searchWnd.Scintilla().Length());
-    m_searchWnd.Scintilla().BeginUndoAction();
-    OnOutOfScope(
-        m_searchWnd.Scintilla().EndUndoAction();
-        m_searchWnd.Scintilla().SetDocPointer(nullptr););
-
-    sptr_t findRet      = -1;
-    int    replaceCount = 0;
-    do
-    {
-        findRet = m_searchWnd.Scintilla().SearchInTarget(sFindString.length(), sFindString.c_str());
-        if (findRet >= 0)
-        {
-            if ((g_searchFlags & Scintilla::FindOption::RegExp) != Scintilla::FindOption::None)
-                m_searchWnd.Scintilla().ReplaceTargetRE(sReplaceString.length(), sReplaceString.c_str());
-            else
-                m_searchWnd.Scintilla().ReplaceTarget(sReplaceString.length(), sReplaceString.c_str());
-            ++replaceCount;
-            auto targetStart = m_searchWnd.Scintilla().TargetStart();
-            auto targetEnd   = m_searchWnd.Scintilla().TargetEnd();
-            if ((targetEnd > targetStart) || (sReplaceString.empty()))
-                m_searchWnd.Scintilla().SetTargetStart(targetEnd);
-            else
-                m_searchWnd.Scintilla().SetTargetStart(targetEnd + 1);
-
-            m_searchWnd.Scintilla().SetTargetEnd(m_searchWnd.Scintilla().Length());
-            doc.m_bIsDirty = true;
-        }
-    } while (findRet >= 0);
-    return replaceCount;
+    if (!m_searchWnd.Scintilla().IsValid() || !doc.m_document || doc.m_bIsReadonly || doc.m_bIsWriteProtected)
+        return 0;
+    auto& editor = m_searchWnd.Scintilla();
+    editor.SetDocPointer(doc.m_document);
+    OnOutOfScope(editor.SetDocPointer(nullptr));
+    editor.SetSearchFlags(searchFlags);
+    const auto count = Search::replaceAll(editor, sFindString, sReplaceString, 0, editor.Length());
+    if (count)
+        doc.m_bIsDirty = true;
+    return count;
 }
 
 void CFindReplaceDlg::InitResultsList()
@@ -2544,10 +2357,11 @@ void CFindReplaceDlg::DoClose()
 
 void CFindReplaceDlg::OnClose()
 {
-    m_bStop    = true;
-    auto start = GetTickCount64();
-    while (m_threadsRunning && (GetTickCount64() - start < 5000))
-        Sleep(10);
+    m_bStop = true;
+    if (m_searchThread.joinable())
+        m_searchThread.join();
+    m_threadsRunning = false;
+    m_batches.clear();
 }
 
 void CFindReplaceDlg::CheckSearchOptions()
@@ -2846,14 +2660,33 @@ void CFindReplaceDlg::OnListItemChanged(LPNMLISTVIEW pListView)
     }
 }
 
-void CFindReplaceDlg::OnSearchResultsReady(bool finished)
+void CFindReplaceDlg::OnSearchResultsReady()
 {
     // If the user was at the end of the list before the items arrived,
     // ensure they remain at the end of the list after the new items have been added.
     HWND hFindResults = GetDlgItem(*this, IDC_FINDRESULTS);
     bool hadSome      = (m_searchResults.size() > 0);
 
-    AcceptData();
+    std::deque<SearchBatch> batches;
+    {
+        std::lock_guard lock(m_waitingDataMutex);
+        batches.swap(m_batches);
+    }
+    if (batches.empty())
+        return;
+    const bool finished = batches.back().finished;
+    if (finished)
+    {
+        m_searchThread.join();
+        m_threadsRunning = false;
+    }
+    for (auto& batch : batches)
+    {
+        for (auto& item : batch.results)
+            item.pathIndex += m_foundPaths.size();
+        moveAppend(m_searchResults, batch.results);
+        moveAppend(m_foundPaths, batch.paths);
+    }
 
     ListView_SetItemCountEx(hFindResults, m_searchResults.size(), 0);
     if (m_trackingOn)
@@ -2867,7 +2700,11 @@ void CFindReplaceDlg::OnSearchResultsReady(bool finished)
     }
     UpdateMatchCount(finished);
     if (finished)
+    {
         EnableControls(true);
+        if (!m_searchError.empty())
+            SetDlgItemText(*this, IDC_SEARCHINFO, m_searchError.c_str());
+    }
     // The first time data arrives focus on the first item.
     // If no results were found make it easy for the user change the search criteria,
     // but don't drag the focus away though from anywhere important to do so.

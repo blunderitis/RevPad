@@ -1,5 +1,7 @@
 ﻿#include "stdafx.h"
 #include "GitStatus.h"
+#include "GitPorcelain.h"
+#include "GitOverlay.h"
 #include "SmartHandle.h"
 #include "UnicodeUtils.h"
 #include <filesystem>
@@ -160,25 +162,17 @@ GitStatusMap ReadGitStatus(const GitDirectories& directories, const std::atomic_
         std::string records;
         if (stopping || !RunGit(exe, root, L"git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 -z --untracked-files=all --renames", records, stopping))
             continue;
-        size_t pos = 0;
-        while (pos < records.size())
+        std::string_view remaining(records);
+        while (auto entry = nextGitStatus(remaining))
         {
-            const auto end = records.find('\0', pos);
-            if (end == std::string::npos || end < pos + 4)
-                break;
-            const char x = records[pos], y = records[pos + 1];
-            auto path = root / CUnicodeUtils::StdGetUnicode(records.substr(pos + 3, end - pos - 3));
+            if (stopping)
+                return {};
+            const auto x = entry->index, y = entry->worktree;
+            auto path = root / CUnicodeUtils::StdGetUnicode(std::string(entry->path));
             path.make_preferred();
-            pos = end + 1;
             GitMark mark;
-            if (x == 'R' || x == 'C' || y == 'R' || y == 'C')
-            {
-                const auto oldEnd = records.find('\0', pos);
-                if (oldEnd == std::string::npos)
-                    break;
-                mark.originalPath = (root / CUnicodeUtils::StdGetUnicode(records.substr(pos, oldEnd - pos))).native();
-                pos = oldEnd + 1;
-            }
+            if (!entry->original.empty())
+                mark.originalPath = (root / CUnicodeUtils::StdGetUnicode(std::string(entry->original))).native();
             mark.staged = x != ' ' && x != '?';
             mark.unstaged = y != ' ';
             if (x == 'U' || y == 'U' || (x == y && (x == 'A' || x == 'D')))

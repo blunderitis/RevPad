@@ -45,7 +45,7 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
             if (ptr == end || *ptr != ')') continue;
         }
         else if (*parsed.ptr != ':' && *parsed.ptr != ' ') continue;
-        auto name = fs::u8path(text.substr(0, pos));
+        auto name = pathFromUtf8(text.substr(0, pos));
         auto file = (cwd / name).lexically_normal();
         std::error_code ec;
         if (!fs::is_regular_file(file, ec)) file = (project / name).lexically_normal();
@@ -63,7 +63,7 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
         {
             auto bracket = text.rfind(" [");
             if (bracket != text.npos && text.back() == ']')
-                file = (project / fs::u8path(text.substr(bracket + 2, text.size() - bracket - 3))).parent_path() / name;
+                file = (project / pathFromUtf8(text.substr(bracket + 2, text.size() - bracket - 3))).parent_path() / name;
         }
         if (fs::is_regular_file(file, ec)) return {file.lexically_normal(), line, line, {}, true};
     }
@@ -78,12 +78,23 @@ unsigned long execute(const Command& command, const fs::path& cwd, const fs::pat
     fs::path base = command.tool == "cmake" && command.args.front() == "--build" ? command.args.at(1) : cwd;
     auto result = run(exe, command.args, cwd, log, stop, [&](const std::string& line) {
         // GNU Make reports working directory changes in recursive builds.
-        auto enter = line.find("Entering directory '");
-        auto leave = line.find("Leaving directory '");
-        if (enter != line.npos && line.ends_with("'"))
-            base = fs::u8path(line.substr(enter + 20, line.size() - enter - 21));
-        else if (leave != line.npos && line.ends_with("'"))
-            base = fs::u8path(line.substr(leave + 19, line.size() - leave - 20)).parent_path();
+        constexpr std::string_view entering = "Entering directory '";
+        constexpr std::string_view leaving = "Leaving directory '";
+        if (line.ends_with("'"))
+        {
+            for (const auto marker : {entering, leaving})
+            {
+                auto from = line.find(marker);
+                if (from == line.npos)
+                    continue;
+                from += marker.size();
+                if (from >= line.size() - 1)
+                    break;
+                auto directory = pathFromUtf8(line.substr(from, line.size() - from - 1));
+                base = marker == entering ? directory : directory.parent_path();
+                break;
+            }
+        }
         auto spot = location(line, base, cwd, command.tool == "cargo");
         auto detail = Wide(line);
         if (!detail.empty()) last = detail;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <set>
 #include <cmath>
+#include <limits>
 #include "../../ext/tinyexpr/tinyexpr.h"
 
 namespace
@@ -245,7 +246,9 @@ void Completion::suggestCalculation()
     char decimal[G_ASCII_DTOSTR_BUF_SIZE + 320];
     g_ascii_formatd(decimal, sizeof(decimal), "%f", value);
     std::string list(decimal);
-    if (value >= -0x1p63 && value < 0x1p63)
+    // LLONG_MAX rounds up when converted to double. Use an exclusive upper bound.
+    constexpr double minimum = static_cast<double>(std::numeric_limits<long long>::lowest());
+    if (value >= minimum && value < -minimum)
     {
         auto integer = static_cast<long long>(value);
         auto bits = static_cast<unsigned long long>(integer);
@@ -296,7 +299,7 @@ void Completion::expand(std::string_view source)
     auto indent = editor.StringOfRange({editor.PositionFromLine(line), std::min(start, editor.LineIndentPosition(line))});
     auto eol = editor.EOLMode();
     const char* newline = eol == Scintilla::EndOfLine::CrLf ? "\r\n" : eol == Scintilla::EndOfLine::Cr ? "\r" : "\n";
-    std::vector<Field> expanded;
+    std::vector<SnippetField> expanded;
     std::string text;
     for (size_t pos = 0; pos < source.size(); ++pos)
     {
@@ -356,14 +359,7 @@ void Completion::expand(std::string_view source)
     editor.ReplaceTarget(text);
     editor.EndUndoAction();
     fields = std::move(expanded);
-    std::set<int> ids;
-    bool final = false;
-    for (const auto& field : fields)
-        if (field.id == 0) final = true; else ids.insert(field.id);
-    order.assign(ids.begin(), ids.end());
-    if (!final)
-        fields.push_back({0, editor.TargetEnd(), editor.TargetEnd()});
-    order.push_back(0);
+    order = snippetOrder(fields, editor.TargetEnd());
     current = 0;
     selectField();
 }
@@ -371,7 +367,7 @@ void Completion::expand(std::string_view source)
 void Completion::selectField()
 {
     bool first = true;
-    for (auto field : fields)
+    for (const auto& field : fields)
         if (field.id == order[current])
         {
             if (first) editor.SetSelection(field.end, field.start);
@@ -388,9 +384,8 @@ void Completion::modified(Scintilla::Position pos, Scintilla::Position length, b
     if (fields.empty())
         return;
     // Leaving the active placeholders ends snippet navigation.
-    bool inField = std::any_of(fields.begin(), fields.end(), [&](const Field& field) {
-        return field.id == order[current] && pos >= field.start &&
-               (insertion ? pos <= field.end : pos + length <= field.end);
+    bool inField = std::any_of(fields.begin(), fields.end(), [&](const SnippetField& field) {
+        return field.id == order[current] && field.contains(pos) && (insertion || length <= field.end - pos);
     });
     if (!inField)
     {
@@ -398,20 +393,7 @@ void Completion::modified(Scintilla::Position pos, Scintilla::Position length, b
         return;
     }
     for (auto& field : fields)
-    {
-        if (insertion)
-        {
-            bool active = field.id == order[current];
-            if (field.start > pos || (field.start == pos && !active)) field.start += length;
-            if (field.end > pos || (field.end == pos && active) || field.end < field.start) field.end += length;
-        }
-        else
-        {
-            auto shift = [&](auto point) { return point < pos ? point : std::max(pos, point - length); };
-            field.start = shift(field.start);
-            field.end = shift(field.end);
-        }
-    }
+        field.adjust(pos, length, insertion, field.id == order[current]);
 }
 
 bool Completion::key(guint key, GdkModifierType modifiers)

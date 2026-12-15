@@ -1,5 +1,6 @@
 #include "Whitespace.h"
-#include "../EditorHistory.h"
+#include "Indentation.h"
+#include "EditorHistory.h"
 #include "SciLexer.h"
 #include <algorithm>
 
@@ -14,22 +15,23 @@ void trim(Scintilla::ScintillaCall& editor)
     {
         auto end = editor.LineEndPosition(line);
         auto begin = end;
-        auto lower = std::max(start, editor.PositionFromLine(line));
+        auto lower = (std::max)(start, editor.PositionFromLine(line));
         while (begin > lower && (editor.CharAt(begin - 1) == ' ' || editor.CharAt(begin - 1) == '\t'))
             --begin;
-        auto selectedEnd = std::min(end, limit);
+        auto selectedEnd = (std::min)(end, limit);
         if (selectedEnd > begin)
             editor.DeleteRange(begin, selectedEnd - begin);
     }
 }
 
-void convert(Scintilla::ScintillaCall& editor, bool toSpaces)
+bool convert(Scintilla::ScintillaCall& editor, bool toSpaces)
 {
-    auto width = std::max(1, editor.TabWidth());
+    const auto width = Indentation::configuredWidth(editor.TabWidth());
     auto lexer = editor.Lexer();
     bool preserveQuoted = lexer != SCLEX_XML && lexer != SCLEX_HTML;
+    bool changed = false;
     bool escaped = false;
-    char quote = 0;
+    int quote = 0;
     Scintilla::Position column = 0;
     for (Scintilla::Position pos = 0; pos < editor.Length();)
     {
@@ -75,7 +77,7 @@ void convert(Scintilla::ScintillaCall& editor, bool toSpaces)
                 }
                 else
                 {
-                    auto spaces = std::min(advance, endColumn - col);
+                    auto spaces = (std::min)(advance, endColumn - col);
                     replacement.append(spaces, ' ');
                     col += spaces;
                 }
@@ -84,6 +86,7 @@ void convert(Scintilla::ScintillaCall& editor, bool toSpaces)
             {
                 editor.SetTargetRange(pos, end);
                 editor.ReplaceTarget(replacement);
+                changed = true;
             }
             pos += replacement.size();
             continue;
@@ -94,17 +97,20 @@ void convert(Scintilla::ScintillaCall& editor, bool toSpaces)
             column += ch == '\t' ? width - column % width : 1;
         pos = editor.PositionAfter(pos);
     }
+    return changed;
 }
 }
 
-void editWhitespace(Scintilla::ScintillaCall& editor, std::string_view command)
+bool editWhitespace(Scintilla::ScintillaCall& editor, WhitespaceEdit command)
 {
     if (editor.ReadOnly())
-        return;
+        return false;
     editor.BeginUndoAction();
-    if (command == "trim")
+    bool handled = true;
+    if (command == WhitespaceEdit::Trim)
         trim(editor);
     else
-        convert(editor, command == "tabs-to-spaces");
+        handled = convert(editor, command == WhitespaceEdit::TabsToSpaces);
     editor.EndUndoAction();
+    return handled;
 }

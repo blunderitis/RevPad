@@ -99,6 +99,36 @@
     <ClInclude Include="GitOverlay.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="ClangProtocol.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="EditorHistory.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="FunctionSignature.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="GitPorcelain.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Indentation.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ReplaceAll.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SnippetFields.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TabState.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Folding.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Whitespace.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="DocumentManager.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -478,6 +508,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="GitDiff.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Whitespace.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="GitOverlay.cpp">

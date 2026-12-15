@@ -16,6 +16,7 @@
 //
 #pragma once
 #include "Scintilla.h"
+#include "TabState.h"
 #include "ScintillaTypes.h"
 #include "../ext/scintilla/include/ILoader.h"
 
@@ -42,50 +43,7 @@ std::wstring         getEolFormatDescription(EOLFormat ft);
 EOLFormat            toEolFormat(Scintilla::EndOfLine eolMode);
 Scintilla::EndOfLine toEolMode(EOLFormat eolFormat);
 
-class CUndoAction
-{
-public:
-    int                 m_type     = 0;
-    Scintilla::Position m_position = {};
-    std::string         m_text;
-};
-
-class CUndoData
-{
-public:
-    int                      m_savePoint     = -2;
-    int                      m_currentAction = -2;
-    int                      m_tentative     = -2;
-    std::vector<CUndoAction> m_actions;
-};
-class CPosData
-{
-public:
-    CPosData()
-        : m_nFirstVisibleLine(0)
-        , m_nWrapLineOffset(0)
-        , m_nStartPos(0)
-        , m_nEndPos(0)
-        , m_xOffset(0)
-        , m_nSelMode(Scintilla::SelectionMode::Stream)
-        , m_nScrollWidth(1)
-        , m_lastStyleLine(0)
-        , m_undoData(){};
-    ~CPosData()
-    {
-    }
-
-    sptr_t                   m_nFirstVisibleLine;
-    sptr_t                   m_nWrapLineOffset;
-    sptr_t                   m_nStartPos;
-    sptr_t                   m_nEndPos;
-    sptr_t                   m_xOffset;
-    Scintilla::SelectionMode m_nSelMode;
-    sptr_t                   m_nScrollWidth;
-    std::vector<sptr_t>      m_lineStateVector;
-    sptr_t                   m_lastStyleLine;
-    CUndoData                m_undoData;
-};
+bool decodeUndoText(const std::wstring& encoded, std::string& text);
 
 class CDocument
 {
@@ -109,19 +67,11 @@ public:
         , m_tabSpace(TabSpace::Default)
         , m_readDir(Scintilla::Bidirectional::Disabled)
         , m_wrapMode(std::nullopt)
-        , m_aliveMutex(nullptr)
     {
         m_lastWriteTime.dwHighDateTime = 0;
         m_lastWriteTime.dwLowDateTime  = 0;
     }
-    virtual ~CDocument()
-    {
-        if (m_aliveMutex)
-        {
-            ReleaseMutex(m_aliveMutex);
-            CloseHandle(m_aliveMutex);
-        }
-    }
+    virtual ~CDocument() = default;
 
     std::wstring       GetEncodingString() const;
     const std::string& GetLanguage() const
@@ -153,7 +103,6 @@ public:
     Scintilla::Bidirectional       m_readDir;
     std::optional<Scintilla::Wrap> m_wrapMode;
     std::function<void()>          m_saveCallback;
-    HANDLE                         m_aliveMutex;
 
 private:
     std::string m_language;

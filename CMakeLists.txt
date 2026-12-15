@@ -163,7 +163,7 @@ add_library(revpad_app STATIC
     src/gtk/Peek.cpp
     src/gtk/NavigationTrail.cpp
     src/gtk/SortLines.cpp
-    src/gtk/Whitespace.cpp
+    src/Whitespace.cpp
     src/gtk/TextMarks.cpp
     src/gtk/EditorMenu.cpp
     src/gtk/EditCommands.cpp
@@ -264,6 +264,7 @@ if(REVPAD_BUILD_TESTS)
     target_link_libraries(revpad_review_regression PRIVATE revpad_app)
     add_executable(revpad_gtk_regression tools/fixtures/LinuxEditorRegression.cpp)
     target_link_libraries(revpad_gtk_regression PRIVATE revpad_app)
+    add_test(NAME editor_core COMMAND revpad_gtk_regression --core)
     add_test(NAME project_tools COMMAND revpad_gtk_regression --projects)
     set_tests_properties(project_tools PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     if(APPLE)

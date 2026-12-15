@@ -25,39 +25,14 @@ namespace
 {
 COLORREF g_acrCustClr[16] = {};
 
-static inline std::wstring GetWindowText(HWND hwnd)
+// The common colour chooser exposes HSL followed by RGB edit controls.
+constexpr size_t colorEditCount = 6;
+static BOOL CALLBACK collectColorEdits(HWND hwnd, LPARAM data)
 {
-    wchar_t buf[20]; // We're dealing with color values no longer than three chars.
-    ::GetWindowText(hwnd, buf, _countof(buf));
-    return buf;
-}
-
-static BOOL CALLBACK EnumChildWindowProc(HWND hwnd, LPARAM lParam)
-{
-    auto& [wndClassName, winVec] = *reinterpret_cast<std::pair<std::wstring, std::vector<HWND>>*>(lParam);
-
-    if (wndClassName.empty())
-        winVec.push_back(hwnd);
-    else
-    {
-        wchar_t className[257];
-        auto    status = ::GetClassName(hwnd, className, _countof(className));
-        if (status > 0)
-        {
-            if (_wcsicmp(className, wndClassName.c_str()) == 0)
-                winVec.push_back(hwnd);
-        }
-    }
+    wchar_t name[16];
+    if (GetClassName(hwnd, name, _countof(name)) && !_wcsicmp(name, L"Edit"))
+        reinterpret_cast<std::vector<HWND>*>(data)->push_back(hwnd);
     return TRUE;
-}
-
-// Empty classname means match child windows of ANY classname.
-std::vector<HWND> GetChildWindows(HWND hwnd, const std::wstring& classname)
-{
-    std::pair<std::wstring, std::vector<HWND>> state;
-    state.first = classname;
-    EnumChildWindows(hwnd, EnumChildWindowProc, reinterpret_cast<LPARAM>(&state));
-    return state.second;
 }
 } // namespace
 
@@ -174,35 +149,26 @@ UINT_PTR CALLBACK CColorButton::CCHookProc(
             assert(GetWindowLongPtr(hDlg, GWLP_USERDATA) == static_cast<LONG_PTR>(0));
             SetWindowLongPtr(hDlg, GWLP_USERDATA, cc.lCustData);
             CColorButton* pColorBtn  = reinterpret_cast<CColorButton*>(cc.lCustData);
-            auto          mainWindow = GetAncestor(hDlg, GA_ROOT);
-            pColorBtn->m_colorEdits  = GetChildWindows(mainWindow, L"Edit");
-            assert(pColorBtn->m_colorEdits.size() == 6);
+            pColorBtn->m_colorEdits.clear();
+            EnumChildWindows(hDlg, collectColorEdits, reinterpret_cast<LPARAM>(&pColorBtn->m_colorEdits));
         }
         break;
         case WM_CTLCOLOREDIT:
         {
-            // InitDialog should have set this.
-            CColorButton* pColorButton = GetObjectFromWindow(hDlg);
-            assert(pColorButton != nullptr);
-            assert(pColorButton->m_colorEdits.size() == 6);
-
-            // See top of function for what's going on here.
-            std::vector<std::wstring> colorText;
-            for (auto hwnd : pColorButton->m_colorEdits)
-                colorText.push_back(GetWindowText(hwnd));
-
-            COLORREF color = 0;
-            try
-            {
-                BYTE r = static_cast<BYTE>(std::stoi(colorText[3]));
-                BYTE g = static_cast<BYTE>(std::stoi(colorText[4]));
-                BYTE b = static_cast<BYTE>(std::stoi(colorText[5]));
-                color  = RGB(r, g, b);
-            }
-            catch (const std::exception& /*ex*/)
-            {
+            auto* pColorButton = GetObjectFromWindow(hDlg);
+            if (!pColorButton || pColorButton->m_colorEdits.size() != colorEditCount)
                 return 0;
+            BYTE rgb[3];
+            for (size_t i = 0; i < _countof(rgb); ++i)
+            {
+                const auto edit = pColorButton->m_colorEdits[colorEditCount - _countof(rgb) + i];
+                BOOL ok = FALSE;
+                auto value = GetDlgItemInt(GetParent(edit), GetDlgCtrlID(edit), &ok, FALSE);
+                if (!ok || value > UCHAR_MAX)
+                    return 0;
+                rgb[i] = static_cast<BYTE>(value);
             }
+            const auto color = RGB(rgb[0], rgb[1], rgb[2]);
             if (!pColorButton->m_hasLastColor || color != pColorButton->m_lastColor)
             {
                 pColorButton->m_lastColor    = color;

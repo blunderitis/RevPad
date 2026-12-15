@@ -27,29 +27,10 @@
 #include <unordered_map>
 #include <deque>
 #include <thread>
+#include <list>
+#include <atomic>
+#include <condition_variable>
 #include <mutex>
-
-enum class DocEventType
-{
-    None,
-    // When tab changes we must know in order to:
-    // 1. Clear current list of functions as they relate to the "previous" document
-    // 2. Disable the functions button so the user can't push it when there are no
-    // functions available yet.
-    // 3. Ensure we start finding functions for this document.
-    // 4  Re-enable the document.
-    Open,
-    // When a document opens what must we do?
-    Modified,
-    // When a document is modified, it may introduce new functions so we must
-    // scan for them.
-    LexerChanged,
-    // When the lexer is changed, the regex expression for finding functions
-    // changes so we must look for them again.
-    SaveAs
-    // If the user saves, a SaveAs might change the language/lexer type in
-    // the process? If so the function list needs to be rebuilt.
-};
 
 struct WorkItem
 {
@@ -66,7 +47,7 @@ class CCmdFunctions final : public ICommand
 {
 public:
     CCmdFunctions(void* obj);
-    ~CCmdFunctions() override = default;
+    ~CCmdFunctions() override;
 
     bool Execute() override { return false; }
     UINT GetCmdId() override { return cmdFunctions; }
@@ -83,7 +64,7 @@ private:
     void    OnDocumentSave(DocID id, bool bSaveAs) override;
     void    OnLangChanged() override;
     void    OnDocumentClose(DocID id) override;
-    void    OnClose() override;
+    void    QueueScan(DocID id);
 
     void    InvalidateFunctionsEnabled();
     void    InvalidateFunctionsSource();
@@ -92,7 +73,6 @@ private:
     void    ThreadFunc();
 
 private:
-    bool                                                             m_autoScan;
     size_t                                                           m_autoScanLimit;
     UINT                                                             m_timerID;
     std::vector<sptr_t>                                              m_menuData;
@@ -106,6 +86,5 @@ private:
     std::mutex                                                       m_fileDataMutex;
     std::condition_variable                                          m_fileDataCv;
     std::recursive_mutex                                             m_langDataMutex;
-    std::atomic_bool                                                 m_bRunThread;
-    std::atomic_bool                                                 m_bThreadRunning;
+    std::atomic_bool                                                 m_bRunThread = false;
 };

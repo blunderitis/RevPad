@@ -1,4 +1,5 @@
 #include "WorkspaceGit.h"
+#include "../GitPorcelain.h"
 #include "GitCommand.h"
 #include <filesystem>
 #include <optional>
@@ -82,21 +83,12 @@ std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* 
     std::string_view records(*bytes);
     while (!records.empty())
     {
-        auto end = records.find('\0');
-        if (end == records.npos || end < 4)
-            break;
-        PathStatus code{records[0], records[1]};
-        add(records.substr(3, end - 3), code, true);
-        records.remove_prefix(end + 1);
-        if (code.index == 'R' || code.index == 'C' || code.worktree == 'R' || code.worktree == 'C')
-        {
-            end = records.find('\0');
-            if (end == records.npos)
-                break;
-            if (code.index == 'R' || code.worktree == 'R')
-                add(records.substr(0, end), {'D',' '}, false);
-            records.remove_prefix(end + 1);
-        }
+        auto entry = nextGitStatus(records);
+        if (!entry || g_cancellable_is_cancelled(cancel))
+            return {};
+        add(entry->path, {entry->index, entry->worktree}, true);
+        if (entry->renamed())
+            add(entry->original, {'D', ' '}, false);
     }
     return result;
 }

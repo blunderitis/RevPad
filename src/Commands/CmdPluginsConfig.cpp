@@ -27,10 +27,11 @@
 #include "Theme.h"
 #include "ResString.h"
 
-#include <future>
+#include <chrono>
+#include <filesystem>
 #include <fstream>
-#include <locale>
-#include <ranges>
+#include <map>
+#include <thread>
 #include <VersionHelpers.h>
 
 // The upstream plugin catalog specifies a minimum BowPad major/minor version.
@@ -38,15 +39,86 @@ constexpr int BOWPAD_PLUGIN_COMPATIBILITY = 209;
 
 constexpr int WM_INITPLUGINS = (WM_APP + 10);
 
+namespace
+{
+    constexpr auto pluginUrl = L"https://raw.githubusercontent.com/stefankueng/BowPad/main/plugins/";
+
+    std::vector<PluginInfo> readCatalog(std::istream& input)
+    {
+        std::map<std::wstring, PluginInfo> plugins;
+        std::string name, version, minimum, description;
+        while (std::getline(input, name) && std::getline(input, version) &&
+               std::getline(input, minimum) && std::getline(input, description))
+        {
+            if (name.find('\0') != std::string::npos || version.find('\0') != std::string::npos ||
+                minimum.find('\0') != std::string::npos)
+                continue;
+            PluginInfo info;
+            info.name = CUnicodeUtils::StdGetUnicode(name);
+            // The name is also used as a single directory name during removal.
+            if (info.name.empty() || info.name.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos ||
+                info.name.back() == L'.' || info.name.back() == L' ')
+                continue;
+
+            int minVersion = 0;
+            if (!CAppUtils::TryParse(CUnicodeUtils::StdGetUnicode(version).c_str(), info.version) || info.version <= 0 ||
+                !CAppUtils::TryParse(CUnicodeUtils::StdGetUnicode(minimum).c_str(), minVersion) ||
+                minVersion < 0 || minVersion > BOWPAD_PLUGIN_COMPATIBILITY)
+                continue;
+
+            info.description = CUnicodeUtils::StdGetUnicode(description);
+            SearchReplace(info.description, L"\\n", L"\r\n");
+            plugins[info.name] = std::move(info);
+        }
+        std::vector<PluginInfo> result;
+        result.reserve(plugins.size());
+        for (auto& entry : plugins)
+            result.push_back(std::move(entry.second));
+        return result;
+    }
+
+    bool installPlugin(const std::filesystem::path& directory, const std::wstring& name)
+    {
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        if (error)
+            return false;
+        CDownloadFile downloader(L"RevPad", nullptr);
+        auto archive = CTempFiles::Instance().GetTempFilePath(true, L".zip");
+        return !archive.empty() && downloader.DownloadFile(pluginUrl + name + L".zip", archive) &&
+               CPathUtils::Unzip2Folder(archive.c_str(), directory.c_str());
+    }
+
+    bool removePlugin(HWND owner, const std::filesystem::path& path)
+    {
+        IFileOperationPtr operation = nullptr;
+        if (CAppUtils::FailedShowMessage(operation.CreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL)))
+            return false;
+
+        DWORD flags = FOF_ALLOWUNDO | FOF_NO_CONNECTED_ELEMENTS | FOF_NOCONFIRMATION | FOF_NORECURSION | FOF_SILENT | FOFX_SHOWELEVATIONPROMPT;
+        if (IsWindows8OrGreater())
+            flags |= FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD;
+
+        IShellItemPtr target = nullptr;
+        if (CAppUtils::FailedShowMessage(operation->SetOperationFlags(flags)) ||
+            CAppUtils::FailedShowMessage(operation->SetOwnerWindow(owner)) ||
+            CAppUtils::FailedShowMessage(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&target))) ||
+            CAppUtils::FailedShowMessage(operation->DeleteItem(target, nullptr)) ||
+            CAppUtils::FailedShowMessage(operation->PerformOperations()))
+            return false;
+
+        BOOL aborted = FALSE;
+        return !CAppUtils::FailedShowMessage(operation->GetAnyOperationsAborted(&aborted)) && !aborted;
+    }
+}
+
 CPluginsConfigDlg::CPluginsConfigDlg(void* obj)
     : ICommand(obj)
-    , m_threadEnded(false)
 {
 }
 
 LRESULT CPluginsConfigDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    UNREFERENCED_PARAMETER(lParam);
     switch (uMsg)
     {
         case WM_INITDIALOG:
@@ -64,58 +136,46 @@ LRESULT CPluginsConfigDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARA
 
             SetWindowTheme(GetDlgItem(*this, IDC_PLUGINSLIST), L"Explorer", nullptr);
 
-            HWND hThisWnd = *this;
-            std::thread([hThisWnd] {
-                CDownloadFile filedownloader(L"RevPad", nullptr);
-                std::wstring  tempfile = CTempFiles::Instance().GetTempFilePath(true);
-                filedownloader.DownloadFile(L"https://raw.githubusercontent.com/stefankueng/BowPad/main/plugins/plugins.txt", tempfile);
-
-                // parse the file and fill in the m_plugins set
-                auto          plugins = std::make_unique<std::map<std::wstring, PluginInfo>>();
-                std::ifstream fin(tempfile);
-                if (fin.is_open())
-                {
-                    std::string lineA;
-                    while (std::getline(fin, lineA))
-                    {
-                        auto       line = CUnicodeUtils::StdGetUnicode(lineA);
-                        PluginInfo info;
-                        info.name = line;
-                        if (std::getline(fin, lineA))
-                        {
-                            line         = CUnicodeUtils::StdGetUnicode(lineA);
-                            info.version = _wtoi(line.c_str());
-                            if (std::getline(fin, lineA))
-                            {
-                                line            = CUnicodeUtils::StdGetUnicode(lineA);
-                                info.minVersion = _wtoi(line.c_str());
-                                if (std::getline(fin, lineA))
-                                {
-                                    line             = CUnicodeUtils::StdGetUnicode(lineA);
-                                    info.description = line;
-                                    SearchReplace(info.description, L"\\n", L"\r\n");
-
-                                    info.installedVersion = CCommandHandler::Instance().GetPluginVersion(info.name);
-                                    if (info.minVersion <= BOWPAD_PLUGIN_COMPATIBILITY)
-                                        (*plugins)[info.name] = info;
-                                }
-                            }
-                        }
-                    }
-                    fin.close();
-                }
-                PostMessage(hThisWnd, WM_INITPLUGINS, 0, reinterpret_cast<LPARAM>(plugins.release()));
-            }).detach();
-        }
+            // Closing the dialog can abandon the future while WinINet finishes.
+            // Neither the worker nor the posted message owns any dialog state.
+            try
+            {
+                std::packaged_task<std::vector<PluginInfo>()> load([path = CTempFiles::Instance().GetTempFilePath(true)] {
+                    CDownloadFile downloader(L"RevPad", nullptr);
+                    if (path.empty() || !downloader.DownloadFile(std::wstring(pluginUrl) + L"plugins.txt", path))
+                        return std::vector<PluginInfo>{};
+                    std::ifstream input{std::filesystem::path(path)};
+                    return readCatalog(input);
+                });
+                m_catalog = load.get_future();
+                std::thread([hwndDlg, load = std::move(load)]() mutable {
+                    load();
+                    PostMessage(hwndDlg, WM_INITPLUGINS, 0, 0);
+                }).detach();
+            }
+            catch (const std::system_error&)
+            {
+                m_threadEnded = true;
+                InitPluginsList();
+            }
             return FALSE;
+        }
         case WM_INITPLUGINS:
         {
-            std::unique_ptr<std::map<std::wstring, PluginInfo>> plugins(
-                reinterpret_cast<std::map<std::wstring, PluginInfo>*>(lParam));
-            for (const auto& pluginInfo : *plugins | std::views::values)
-                m_plugins.push_back(pluginInfo);
-            InitPluginsList();
+            if (!m_catalog.valid() || m_catalog.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                break;
+            try
+            {
+                m_plugins = m_catalog.get();
+                for (auto& info : m_plugins)
+                    info.installedVersion = CCommandHandler::Instance().GetPluginVersion(info.name);
+            }
+            catch (const std::exception&)
+            {
+                m_plugins.clear();
+            }
             m_threadEnded = true;
+            InitPluginsList();
             break;
         }
         case WM_SIZE:
@@ -147,86 +207,33 @@ LRESULT CPluginsConfigDlg::DoCommand(int id, int /*msg*/)
     {
         case IDOK:
         {
-            bool bChanged  = false;
-            int  index     = 0;
+            const auto dataPath = CAppUtils::GetDataPath();
             HWND hListCtrl = GetDlgItem(*this, IDC_PLUGINSLIST);
-            for (const auto& info : m_plugins)
+            const int count = ListView_GetItemCount(hListCtrl);
+            if (dataPath.empty() || count != static_cast<int>(m_plugins.size()))
+                return 1;
+
+            const auto directory = std::filesystem::path(dataPath) / L"plugins";
+            bool bChanged = false;
+            for (int index = 0; index < count; ++index)
             {
-                if (info.minVersion <= BOWPAD_PLUGIN_COMPATIBILITY)
+                const auto& info = m_plugins[index];
+                if (!ListView_GetCheckState(hListCtrl, index))
                 {
-                    if (ListView_GetCheckState(hListCtrl, index))
-                    {
-                        if (info.version > info.installedVersion)
-                        {
-                            CDownloadFile filedownloader(L"RevPad", nullptr);
-                            std::wstring  tempfile  = CTempFiles::Instance().GetTempFilePath(true, L".zip");
-                            std::wstring  pluginurl = L"https://raw.githubusercontent.com/stefankueng/BowPad/main/plugins/";
-                            pluginurl += info.name;
-                            pluginurl += L".zip";
-                            filedownloader.DownloadFile(pluginurl, tempfile);
-
-                            // std::wstring pluginlocal = L"D:\\Development\\BowPad\\BowPad\\plugins\\";
-                            // pluginlocal += info.name;
-                            // pluginlocal += L".zip";
-                            // CopyFile(pluginlocal.c_str(), tempfile.c_str(), FALSE);
-                            CreateDirectory(CAppUtils::GetDataPath().c_str(), nullptr);
-                            std::wstring pluginsdir = CAppUtils::GetDataPath() + L"\\plugins";
-                            CreateDirectory(pluginsdir.c_str(), nullptr);
-                            if (!CPathUtils::Unzip2Folder(tempfile.c_str(), pluginsdir.c_str()))
-                            {
-                                // failed to unzip/install the plugin
-                                ResString    rPluginInstallFailed(g_hRes, IDS_PLUGINS_INSTALLFAILED);
-                                std::wstring sMsg = CStringUtils::Format(static_cast<LPCWSTR>(rPluginInstallFailed), info.name.c_str());
-                                MessageBox(GetHwnd(), sMsg.c_str(), L"RevPad", MB_ICONINFORMATION);
-                            }
-                            else
-                                bChanged = true;
-                        }
-                    }
-                    else if (info.installedVersion > 0)
-                    {
-                        // remove the already installed plugin
-                        std::wstring pluginsdir = CAppUtils::GetDataPath() + L"\\plugins\\";
-                        pluginsdir += info.name;
-
-                        IFileOperationPtr pfo = nullptr;
-                        HRESULT           hr  = pfo.CreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL);
-
-                        if (!CAppUtils::FailedShowMessage(hr))
-                        {
-                            // Set parameters for current operation
-                            DWORD opFlags = FOF_ALLOWUNDO | FOF_NO_CONNECTED_ELEMENTS | FOF_NOCONFIRMATION | FOF_NORECURSION | FOF_SILENT | FOFX_SHOWELEVATIONPROMPT;
-                            if (IsWindows8OrGreater())
-                                opFlags |= FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD;
-                            hr = pfo->SetOperationFlags(opFlags);
-
-                            if (!CAppUtils::FailedShowMessage(hr))
-                            {
-                                // Create IShellItem instance associated to file to delete
-                                IShellItemPtr psiFileToDelete = nullptr;
-                                hr                            = SHCreateItemFromParsingName(pluginsdir.c_str(), nullptr, IID_PPV_ARGS(&psiFileToDelete));
-
-                                if (!CAppUtils::FailedShowMessage(hr))
-                                {
-                                    // Declare this shell item (file) to be deleted
-                                    hr = pfo->DeleteItem(psiFileToDelete, nullptr);
-                                }
-                            }
-                            pfo->SetOwnerWindow(GetHwnd());
-                            if (!CAppUtils::FailedShowMessage(hr))
-                            {
-                                // Perform the deleting operation
-                                hr = pfo->PerformOperations();
-                                if (CAppUtils::FailedShowMessage(hr))
-                                {
-                                    continue;
-                                }
-                                bChanged = true;
-                            }
-                        }
-                    }
+                    if (info.installedVersion > 0 && removePlugin(GetHwnd(), directory / info.name))
+                        bChanged = true;
+                    continue;
                 }
-                ++index;
+                if (info.version <= info.installedVersion)
+                    continue;
+                if (installPlugin(directory, info.name))
+                    bChanged = true;
+                else
+                {
+                    ResString failed(g_hRes, IDS_PLUGINS_INSTALLFAILED);
+                    auto message = CStringUtils::Format(static_cast<LPCWSTR>(failed), info.name.c_str());
+                    MessageBox(GetHwnd(), message.c_str(), L"RevPad", MB_ICONINFORMATION);
+                }
             }
             if (bChanged)
             {
@@ -253,7 +260,7 @@ LRESULT CPluginsConfigDlg::DoListNotify(LPNMITEMACTIVATE lpNMItemActivate)
                 SetDlgItemText(*this, IDC_DESC, L"");
                 return 0;
             }
-            PluginInfo info = m_plugins[lpNMItemActivate->iItem];
+            const auto& info = m_plugins[lpNMItemActivate->iItem];
             SetDlgItemText(*this, IDC_DESC, info.description.c_str());
         }
         break;
@@ -264,7 +271,6 @@ LRESULT CPluginsConfigDlg::DoListNotify(LPNMITEMACTIVATE lpNMItemActivate)
             ResString rThreadIsRunning(g_hRes, IDS_FETCHING_PLUGINS_LIST);
             ResString rEmpty(g_hRes, IDS_NO_PLUGINS_AVAILABLE);
             wcscpy_s(lpNMEmptyMarkup->szMarkup, m_threadEnded ? rEmpty : rThreadIsRunning);
-            lpNMEmptyMarkup->szMarkup;
             return TRUE;
         }
         default:
@@ -303,20 +309,26 @@ void CPluginsConfigDlg::InitPluginsList()
     lvc.pszText = const_cast<LPWSTR>(static_cast<LPCWSTR>(sInstVersion));
     ListView_InsertColumn(hListControl, 2, &lvc);
 
+    auto versionText = [](int version) {
+        constexpr int majorUnit = 100;
+        return CStringUtils::Format(L"%d.%d", version / majorUnit, version % majorUnit);
+    };
     int index = 0;
-    for (const auto& info : m_plugins)
+    for (auto& info : m_plugins)
     {
-        wchar_t buf[1024];
-        wcscpy_s(buf, info.name.c_str());
         LVITEM item  = {0};
         item.iItem   = index;
         item.mask    = LVIF_TEXT;
-        item.pszText = buf;
-        index        = ListView_InsertItem(hListControl, &item);
-        wcscpy_s(buf, CStringUtils::Format(L"%d.%d", info.version / 100, info.version % 100).c_str());
-        ListView_SetItemText(hListControl, index, 1, buf);
-        wcscpy_s(buf, CStringUtils::Format(L"%d.%d", info.installedVersion / 100, info.installedVersion % 100).c_str());
-        ListView_SetItemText(hListControl, index, 2, buf);
+        item.pszText = info.name.data();
+        if (ListView_InsertItem(hListControl, &item) != index)
+        {
+            EnableWindow(GetDlgItem(*this, IDOK), FALSE);
+            break;
+        }
+        auto version = versionText(info.version);
+        auto installed = versionText(info.installedVersion);
+        ListView_SetItemText(hListControl, index, 1, version.data());
+        ListView_SetItemText(hListControl, index, 2, installed.data());
         ListView_SetCheckState(hListControl, index, info.installedVersion > 0);
         ++index;
     }

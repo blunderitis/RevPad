@@ -1,39 +1,12 @@
 #include "SessionUndo.h"
 #include "TextFormat.h"
 #include "../EditorHistory.h"
-#include <limits>
-#include <vector>
 
 namespace
 {
 std::string fingerprint(Scintilla::ScintillaCall& editor)
 {
     return contentDigest({static_cast<const char*>(editor.CharacterPointer()), static_cast<size_t>(editor.Length())});
-}
-
-struct Edit
-{
-    int type;
-    gint64 position;
-    std::string text;
-};
-
-bool validStep(const Edit& edit, bool reverse, gint64& length)
-{
-    if (edit.position < 0 || edit.position > length) return false;
-    auto size = static_cast<gint64>(edit.text.size());
-    bool insertion = (edit.type & 0xff) == 0;
-    if (insertion != reverse)
-    {
-        if (size > std::numeric_limits<gint64>::max() - length) return false;
-        length += size;
-    }
-    else
-    {
-        if (size > length - edit.position) return false;
-        length -= size;
-    }
-    return true;
 }
 }
 
@@ -46,7 +19,7 @@ std::string sessionUndoHistory(Scintilla::ScintillaCall& editor)
     for (int i = 0; i < count; ++i)
     {
         int type = editor.UndoActionType(i);
-        if ((type & 0xff) > 1)
+        if (!EditorHistory::IsTextAction(type))
         {
             g_variant_builder_clear(&edits);
             return {};
@@ -75,37 +48,30 @@ bool restoreSessionUndo(Scintilla::ScintillaCall& editor, const std::string& his
     GVariantIter* iterator;
     g_variant_get(value, "(&siiiia(ixs))", &hash, &current, &savePoint, &detach, &tentative, &iterator);
     auto count = g_variant_iter_n_children(iterator);
-    auto inRange = [count](int i) { return i == -1 || (i >= 0 && static_cast<gsize>(i) <= count); };
-    bool valid = count && count <= G_MAXINT && current >= 0 && inRange(current) && inRange(savePoint) &&
-                 inRange(detach) && inRange(tentative) && fingerprint(editor) == hash;
-    std::vector<Edit> edits;
+    bool valid = count <= G_MAXINT && EditorHistory::ValidIndices(count, current, savePoint, tentative, detach) &&
+                 fingerprint(editor) == hash;
+    std::vector<EditorHistory::Action> edits;
     int type;
     gint64 position;
     const char* encoded;
     while (valid && g_variant_iter_next(iterator, "(ix&s)", &type, &position, &encoded))
     {
-        valid = (type & ~0x101) == 0;
+        if (!EditorHistory::IsTextAction(type) || position < 0 || position > G_MAXSSIZE)
+        {
+            valid = false;
+            break;
+        }
         gsize size;
         auto* bytes = g_base64_decode(encoded, &size);
-        edits.push_back({type, position, size ? std::string(reinterpret_cast<char*>(bytes), size) : std::string()});
+        // GLib skips invalid input, so require a lossless round trip.
+        auto* canonical = g_base64_encode(bytes, size);
+        valid = size && g_str_equal(canonical, encoded);
+        if (valid)
+            edits.push_back({type, static_cast<Scintilla::Position>(position), {reinterpret_cast<char*>(bytes), size}});
+        g_free(canonical);
         g_free(bytes);
     }
     g_variant_iter_free(iterator);
     g_variant_unref(value);
-    gint64 length = editor.Length();
-    for (int i = current; valid && i > 0; --i) valid = validStep(edits[i - 1], true, length);
-    for (const auto& edit : edits)
-        if (!valid || !validStep(edit, false, length)) return false;
-    if (!valid) return false;
-    editor.EmptyUndoBuffer();
-    for (const auto& edit : edits)
-    {
-        editor.PushUndoActionType(edit.type, edit.position);
-        editor.ChangeLastUndoActionText(edit.text.size(), edit.text.data());
-    }
-    editor.SetUndoSavePoint(savePoint);
-    editor.SetUndoDetach(detach);
-    editor.SetUndoTentative(tentative);
-    editor.SetUndoCurrent(current);
-    return true;
+    return valid && EditorHistory::Restore(editor, edits, current, savePoint, tentative, detach);
 }

@@ -67,14 +67,16 @@ bool LaunchBase::Launch(const std::wstring& cmdline) const
 
     // split the command line into the command and the parameters
     std::wstring params;
-    if (cmd[0] == '"')
+    if (cmd.empty())
+        return false;
+    if (cmd.front() == '"')
     {
-        cmd             = cmd.substr(1);
+        cmd.erase(0, 1);
         size_t quotePos = cmd.find_first_of('"');
         if (quotePos == std::wstring::npos)
             return false;
         params = cmd.substr(quotePos + 1);
-        cmd    = cmd.substr(0, quotePos);
+        cmd.resize(quotePos);
     }
     else
     {
@@ -82,7 +84,7 @@ bool LaunchBase::Launch(const std::wstring& cmdline) const
         if (spacePos != std::wstring::npos)
         {
             params = cmd.substr(spacePos + 1);
-            cmd    = cmd.substr(0, spacePos);
+            cmd.resize(spacePos);
         }
     }
 

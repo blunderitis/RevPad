@@ -21,20 +21,14 @@
 #include "BaseDialog.h"
 #include "DlgResizer.h"
 
-class PluginInfo
-{
-public:
-    PluginInfo()
-        : version(0)
-        , minVersion(0200)
-        , installedVersion(0)
-    {
-    }
+#include <future>
+#include <vector>
 
+struct PluginInfo
+{
     std::wstring name;
-    int          version;
-    int          minVersion;
-    int          installedVersion;
+    int          version = 0;
+    int          installedVersion = 0;
     std::wstring description;
 };
 
@@ -55,9 +49,10 @@ protected:
     UINT             GetCmdId() override { return 0; }
 
 private:
-    CDlgResizer             m_resizer;
-    std::vector<PluginInfo> m_plugins;
-    bool                    m_threadEnded;
+    CDlgResizer                          m_resizer;
+    std::vector<PluginInfo>              m_plugins;
+    std::future<std::vector<PluginInfo>> m_catalog;
+    bool                                 m_threadEnded = false;
 };
 
 class CCmdPluginsConfig : public ICommand

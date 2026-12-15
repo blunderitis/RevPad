@@ -51,6 +51,7 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
 {
     if (stop)
         throw std::runtime_error("Cancelled");
+    OutputCapture capture(log, combinedOutput);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     Handle              output{CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)};
     Handle              nul{CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr)};
@@ -80,25 +81,30 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
             CloseHandle(job.value);
             job.value = nullptr;
         }
-        ResumeThread(thread.value);
+        if (ResumeThread(thread.value) == static_cast<DWORD>(-1))
+        {
+            TerminateProcess(process.value, 1);
+            WaitForSingleObject(process.value, INFINITE);
+            throw std::runtime_error("Cannot start build tool");
+        }
     }
-    OutputCapture capture(log, combinedOutput);
-    while (WaitForSingleObject(process.value, 60) == WAIT_TIMEOUT)
+    while (WaitForSingleObject(process.value, outputPollMilliseconds) == WAIT_TIMEOUT)
     {
-        if (stop)
+        if (stop || !capture.poll())
         {
             if (job.value) TerminateJobObject(job.value, 1);
             else TerminateProcess(process.value, 1);
             WaitForSingleObject(process.value, INFINITE);
-            throw std::runtime_error("Cancelled");
+            break;
         }
-        capture.drain(false);
     }
     DWORD code = 1;
     GetExitCodeProcess(process.value, &code);
     CloseHandle(output.value);
     output.value = nullptr;
-    if (combinedOutput) { capture.drain(true); return {code, {}}; }
+    if (stop)
+        throw std::runtime_error("Cancelled");
+    if (combinedOutput) { capture.finish(); return {code, {}}; }
     std::ifstream in(log, std::ios::binary);
     return {code, {std::istreambuf_iterator<char>(in), {}}};
 }
@@ -117,12 +123,19 @@ fs::path gitExecutable()
 }
 fs::path findTool(const std::string& name)
 {
-    wchar_t path[32768], env[32768];
-    auto length = GetEnvironmentVariableW(L"PATH", env, 32768);
-    if (!length || length >= 32768) return {};
+    const auto required = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    if (!required) return {};
+    std::wstring env(required, L'\0');
+    auto length = GetEnvironmentVariableW(L"PATH", env.data(), required);
+    if (!length || length >= required) return {};
     auto file = Wide(name) + L".exe";
-    auto size = SearchPathW(env, file.c_str(), nullptr, 32768, path, nullptr);
-    return size && size < 32768 ? fs::path(path) : fs::path();
+    const auto capacity = SearchPathW(env.c_str(), file.c_str(), nullptr, 0, nullptr, nullptr);
+    if (!capacity) return {};
+    std::wstring path(capacity, L'\0');
+    auto size = SearchPathW(env.c_str(), file.c_str(), nullptr, capacity, path.data(), nullptr);
+    if (!size || size >= capacity) return {};
+    path.resize(size);
+    return path;
 }
 bool skipDirectory(const fs::path& path) { return GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT; }
 bool samePath(const fs::path& left, const fs::path& right) { return _wcsicmp(left.c_str(), right.c_str()) == 0; }

@@ -9,7 +9,7 @@
 namespace Includes
 {
 using Buffers = std::map<std::string, std::string>;
-struct Node { std::string name; std::filesystem::path path; int level; };
+struct Node { std::string name; std::filesystem::path path; int level = 0; };
 struct Graph
 {
     std::vector<Node> nodes;

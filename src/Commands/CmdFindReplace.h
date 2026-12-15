@@ -25,7 +25,7 @@
 
 #include <chrono>
 #include <mutex>
-#include <condition_variable>
+#include <thread>
 #include <deque>
 #include <vector>
 #include <string>
@@ -79,6 +79,7 @@ class CFindReplaceDlg : public CBPBaseDialog
 
 public:
     CFindReplaceDlg(void* obj);
+    ~CFindReplaceDlg() override { OnClose(); }
 
     void FindText(bool inFolder = false);
     void FindFunction(const std::wstring& functionToFind);
@@ -166,14 +167,13 @@ protected:
                                                 bool                searchSubFolders,
                                                 const std::wstring& currentValue) const;
 
-    void                    AcceptData();
     void                    NewData(std::chrono::steady_clock::time_point& timeOfLastProgressUpdate, bool finished);
     void                    UpdateMatchCount(bool finished = true);
     void                    DoListItemAction(int itemIndex);
     void                    DoInitDialog(HWND hwndDlg);
     void                    DoClose();
     void                    InitSizing();
-    void                    OnSearchResultsReady(bool finished);
+    void                    OnSearchResultsReady();
     void                    FocusOnFirstListItem(bool keepAnyExistingSelection = false);
     Scintilla::FindOption   GetScintillaOptions() const;
     void                    CheckSearchOptions();
@@ -202,12 +202,18 @@ private:
     SearchPaths                     m_foundPaths;
     SearchResults                   m_pendingSearchResults;
     SearchPaths                     m_pendingFoundPaths;
-    bool                            m_dataAccepted = false;
-    bool                            m_dataReady    = false;
+    struct SearchBatch
+    {
+        SearchResults results;
+        SearchPaths paths;
+        bool finished;
+    };
+    std::deque<SearchBatch>         m_batches;
     std::mutex                      m_waitingDataMutex;
-    std::condition_variable         m_dataExchangeCondition;
-    std::atomic_bool                m_bStop                  = false;
-    std::atomic_bool                m_threadsRunning         = false;
+    std::thread                     m_searchThread;
+    std::atomic_bool                m_bStop = false;
+    bool                            m_threadsRunning = false;
+    std::wstring                    m_searchError;
     int                             m_searchType             = 0;
     ResultsType                     m_resultsType            = ResultsType::Unknown;
     bool                            m_trackingOn             = true;

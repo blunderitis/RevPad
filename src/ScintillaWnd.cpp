@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include "Indentation.h"
 #include "ControlCharacterDisplay.h"
 #include "CaptureIndicators.h"
 #include "AutoBraces.h"
@@ -960,81 +961,65 @@ void CScintillaWnd::SaveCurrentPos(CPosData& pos)
     const int actions        = m_scintilla.UndoActions();
     for (int act = 0; act < actions; ++act)
     {
-        CUndoAction undoAction;
-        undoAction.m_type = m_scintilla.UndoActionType(act);
-        const int actType = undoAction.m_type & 0xff;
-        if (actType == 0 || actType == 1)
+        const int type = m_scintilla.UndoActionType(act);
+        if (!EditorHistory::IsTextAction(type))
         {
-            // Only insertions and deletions recorded, not container actions
-            undoAction.m_position = m_scintilla.UndoActionPosition(act);
-            undoAction.m_text     = m_scintilla.UndoActionText(act);
-            undoData.m_actions.push_back(undoAction);
+            // Dropping one action would invalidate all subsequent indices.
+            undoData = {};
+            break;
         }
+        undoData.m_actions.push_back({type, m_scintilla.UndoActionPosition(act), m_scintilla.UndoActionText(act)});
     }
-    pos.m_undoData = undoData;
+    pos.m_undoData = std::move(undoData);
 }
 
 void CScintillaWnd::RestoreCurrentPos(const CPosData& pos)
 {
-    if (!m_scintilla.CanUndo() && !m_scintilla.CanRedo() && !pos.m_undoData.m_actions.empty())
-    {
-        for (const auto& [type, position, text] : pos.m_undoData.m_actions)
-        {
-            m_scintilla.PushUndoActionType(type, position);
-            m_scintilla.ChangeLastUndoActionText(text.length(), text.c_str());
-        }
-        if (const int savePoint = pos.m_undoData.m_savePoint; savePoint != -2)
-            m_scintilla.SetUndoSavePoint(savePoint);
-        if (const int tentative = pos.m_undoData.m_tentative; tentative != -2)
-            m_scintilla.SetUndoTentative(tentative);
-        if (const int current = pos.m_undoData.m_currentAction; current != -2)
-            m_scintilla.SetUndoCurrent(current);
-    }
+    const auto& undo = pos.m_undoData;
+    if (!m_scintilla.CanUndo() && !m_scintilla.CanRedo() && !undo.m_actions.empty())
+        EditorHistory::Restore(m_scintilla, undo.m_actions, undo.m_currentAction, undo.m_savePoint, undo.m_tentative);
 
+    const auto lines = m_scintilla.LineCount();
     // if the document hasn't been styled yet, do it now
     // otherwise restoring the folds won't work.
     if (!pos.m_lineStateVector.empty())
     {
         auto endStyled = m_scintilla.EndStyled();
         auto len       = m_scintilla.TextLength();
-        if (endStyled < len && pos.m_lastStyleLine)
+        if (endStyled < len && pos.m_lastStyleLine > 0 && pos.m_lastStyleLine < lines)
             m_scintilla.Colourise(0, m_scintilla.PositionFromLine(pos.m_lastStyleLine + 1));
     }
 
     for (const auto& foldLine : pos.m_lineStateVector)
     {
-        auto level      = m_scintilla.FoldLevel(foldLine);
-
-        auto headerLine = 0;
-        if ((level & Scintilla::FoldLevel::HeaderFlag) != Scintilla::FoldLevel::None)
-            headerLine = static_cast<int>(foldLine);
-        else
-        {
-            headerLine = static_cast<int>(m_scintilla.FoldParent(foldLine));
-            if (headerLine == -1)
-                return;
-        }
-
-        if (m_scintilla.FoldExpanded(headerLine) != 0)
+        if (foldLine < 0 || foldLine >= lines)
+            continue;
+        const auto headerLine = Scintilla::LevelIsHeader(m_scintilla.FoldLevel(foldLine))
+            ? foldLine : m_scintilla.FoldParent(foldLine);
+        if (headerLine >= 0 && m_scintilla.FoldExpanded(headerLine))
             m_scintilla.ToggleFold(headerLine);
     }
 
     m_scintilla.GotoPos(0);
-
-    m_scintilla.SetSelectionMode(pos.m_nSelMode);
-    m_scintilla.SetAnchor(pos.m_nStartPos);
-    m_scintilla.SetCurrentPos(pos.m_nEndPos);
+    using Scintilla::SelectionMode;
+    const auto mode = pos.m_nSelMode;
+    m_scintilla.SetSelectionMode(mode >= SelectionMode::Stream && mode <= SelectionMode::Thin ? mode : SelectionMode::Stream);
+    const auto length = m_scintilla.Length();
+    m_scintilla.SetAnchor(std::clamp(pos.m_nStartPos, sptr_t{0}, length));
+    m_scintilla.SetCurrentPos(std::clamp(pos.m_nEndPos, sptr_t{0}, length));
     m_scintilla.Cancel();
     auto wrapMode = m_scintilla.WrapMode();
     if (wrapMode == Scintilla::Wrap::None)
     {
         // only offset if not wrapping, otherwise the offset isn't needed at all
-        m_scintilla.SetScrollWidth(pos.m_nScrollWidth);
-        m_scintilla.SetXOffset(pos.m_xOffset);
+        const auto width = std::clamp(pos.m_nScrollWidth, sptr_t{1}, sptr_t{INT_MAX});
+        m_scintilla.SetScrollWidth(width);
+        m_scintilla.SetXOffset(std::clamp(pos.m_xOffset, sptr_t{0}, width));
     }
     m_scintilla.ChooseCaretX();
 
-    auto lineToShow = m_scintilla.VisibleFromDocLine(pos.m_nFirstVisibleLine);
+    const auto firstLine = std::clamp(pos.m_nFirstVisibleLine, sptr_t{0}, lines - 1);
+    auto lineToShow = m_scintilla.VisibleFromDocLine(firstLine);
     if (wrapMode != Scintilla::Wrap::None)
     {
         // if wrapping is enabled, scrolling to a line won't work
@@ -1043,8 +1028,8 @@ void CScintillaWnd::RestoreCurrentPos(const CPosData& pos)
         // So we set the scroll position here to a member variable,
         // which then is used to scroll scintilla to that line after
         // the first SCN_PAINTED event.
-        m_lineToScrollToAfterPaint        = pos.m_nFirstVisibleLine;
-        m_wrapOffsetToScrollToAfterPaint  = pos.m_nWrapLineOffset;
+        m_lineToScrollToAfterPaint        = firstLine;
+        m_wrapOffsetToScrollToAfterPaint  = std::clamp(pos.m_nWrapLineOffset, sptr_t{0}, length);
         m_lineToScrollToAfterPaintCounter = 5;
     }
     else
@@ -1637,7 +1622,7 @@ void CScintillaWnd::MarkSelectedWord(bool clear, bool edit)
                 m_scintilla.AddSelection(origSelEnd, origSelStart);
             SendMessage(*this, WM_NCPAINT, static_cast<WPARAM>(1), 0);
         }
-        lastSelText = origSelText.c_str();
+        lastSelText = origSelText;
     }
 }
 
@@ -2436,7 +2421,7 @@ void CScintillaWnd::ReflectEvents(SCNotification* pScn)
 
 void CScintillaWnd::SetTabSettings(TabSpace ts) const
 {
-    m_scintilla.SetTabWidth(static_cast<uptr_t>(CIniSettings::Instance().GetInt64(L"View", L"tabsize", 4)));
+    m_scintilla.SetTabWidth(Indentation::configuredWidth(CIniSettings::Instance().GetInt64(L"View", L"tabsize", Indentation::defaultWidth)));
     if (ts == TabSpace::Default)
         m_scintilla.SetUseTabs(static_cast<uptr_t>(CIniSettings::Instance().GetInt64(L"View", L"usetabs", 1)));
     else

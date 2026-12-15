@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "ClangProtocol.h"
 #include "ClangNavigation.h"
 #include "PathUtils.h"
 #include "UnicodeUtils.h"
@@ -147,21 +148,28 @@ struct ClangNavigation::Server
         {
             winrt::init_apartment();
             OnOutOfScope(winrt::uninit_apartment());
-            char header[256];
-            while (file)
+            auto readLine = [&](std::string& line) {
+                char header[256];
+                if (!file || !fgets(header, sizeof(header), file))
+                    return false;
+                line = header;
+                if (!line.ends_with("\r\n"))
+                    return false;
+                line.resize(line.size() - 2);
+                return true;
+            };
+            while (auto size = ClangProtocol::contentLength(readLine))
             {
-                size_t size = 0;
-                while (fgets(header, sizeof(header), file) && strcmp(header, "\r\n"))
-                    if (!_strnicmp(header, "Content-Length:", 15)) size = std::stoul(header + 15);
-                if (!size || size > 64 * 1024 * 1024) break;
-                std::string body(size, '\0');
-                if (fread(body.data(), 1, size, file) != size) break;
+                std::string body(*size, '\0');
+                if (fread(body.data(), 1, *size, file) != *size) break;
                 auto wide = CUnicodeUtils::StdGetUnicode(body);
                 auto message = JsonObject::Parse(wide);
                 if (message.HasKey(L"id") && !message.HasKey(L"method"))
                 {
                     std::lock_guard lock(mutex);
-                    replies.emplace(static_cast<int>(message.GetNamedNumber(L"id")), std::move(wide));
+                    auto id = ClangProtocol::integer(message.GetNamedNumber(L"id"));
+                    if (!id) break;
+                    replies.emplace(*id, std::move(wide));
                     ready.notify_all();
                 }
             }
@@ -191,7 +199,7 @@ struct ClangNavigation::Server
         int id = ++serial;
         Send(method, params, id);
         std::unique_lock lock(mutex);
-        if (!ready.wait_for(lock, std::chrono::seconds(30), [&] { return closed || replies.contains(id); }) || !replies.contains(id))
+        if (!ready.wait_for(lock, ClangProtocol::requestTimeout, [&] { return closed || replies.contains(id); }) || !replies.contains(id))
             throw std::runtime_error("clangd did not respond.");
         auto message = JsonObject::Parse(replies.extract(id).mapped());
         if (message.HasKey(L"error"))
@@ -206,6 +214,7 @@ ClangNavigation::~ClangNavigation() = default;
 std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace, const std::vector<ClangDocument>& documents,
                                                    int line, int column, bool references)
 {
+    if (documents.empty()) return {};
     winrt::init_apartment();
     OnOutOfScope(winrt::uninit_apartment());
     try
@@ -259,7 +268,9 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
             if (!uri.Host().empty()) path = L"//" + std::wstring(uri.Host()) + path;
             else if (path.size() > 2 && path[0] == L'/' && path[2] == L':') path.erase(0, 1);
             auto pos = location.GetNamedObject(L"range").GetNamedObject(L"start");
-            locations.push_back({fs::path(path).make_preferred().wstring(), static_cast<int>(pos.GetNamedNumber(L"line")), static_cast<int>(pos.GetNamedNumber(L"character"))});
+            const auto row = ClangProtocol::integer(pos.GetNamedNumber(L"line"));
+            const auto col = ClangProtocol::integer(pos.GetNamedNumber(L"character"));
+            if (row && col) locations.push_back({fs::path(path).make_preferred().wstring(), *row, *col});
         };
         if (result.ValueType() == JsonValueType::Object) add(result.GetObject());
         if (result.ValueType() == JsonValueType::Array)

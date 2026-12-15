@@ -9,6 +9,11 @@
 
 namespace
 {
+// Limit the quadratic trace to about 8 MiB per search. Fall back to
+// splitting around unchanged tokens, then a single replacement.
+constexpr int maxEditDistance = 1024;
+constexpr int maxSplitDepth = 16;
+constexpr size_t maxTokensPerLine = 65536;
 using Tokens = std::vector<std::string_view>;
 struct Edit
 {
@@ -17,8 +22,11 @@ struct Edit
 
 // Myers shortest edit path. Trim unchanged ends before allocating the trace.
 // Bound trace memory for wholesale rewrites; the remaining block is one replacement.
-std::vector<Edit> Changes(std::span<const std::string_view> a, std::span<const std::string_view> b, int splits = 0)
+std::vector<Edit> Changes(std::span<const std::string_view> a, std::span<const std::string_view> b,
+                          const std::atomic_bool& stopping, int splits = 0)
 {
+    if (stopping)
+        return {};
     int start = 0, endA = static_cast<int>(a.size()), endB = static_cast<int>(b.size());
     while (start < endA && start < endB && a[start] == b[start])
         ++start;
@@ -33,12 +41,14 @@ std::vector<Edit> Changes(std::span<const std::string_view> a, std::span<const s
     if (!n || !m)
         return {{start, endA, start, endB}};
 
-    const int                     limit = (std::min)(n + m, 1024);
+    const int                     limit = (std::min)(n + m, maxEditDistance);
     std::vector<int>              frontier(2 * limit + 3);
     const int                     zero = limit + 1;
     std::vector<std::vector<int>> trace;
     for (int d = 0; d <= limit; ++d)
     {
+        if (stopping)
+            return {};
         for (int k = -d; k <= d; k += 2)
         {
             int x = (k == -d || (k != d && frontier[zero + k - 1] < frontier[zero + k + 1]))
@@ -81,7 +91,7 @@ std::vector<Edit> Changes(std::span<const std::string_view> a, std::span<const s
     // Split a large diff at a shared token near both midpoints. This keeps
     // unchanged islands visible even in a file with thousands of edits.
     trace.clear();
-    if (splits < 16)
+    if (splits < maxSplitDepth && !stopping)
     {
         std::unordered_map<std::string_view, int> nearMiddle;
         const int                                 midA = start + n / 2, midB = start + m / 2;
@@ -108,8 +118,8 @@ std::vector<Edit> Changes(std::span<const std::string_view> a, std::span<const s
         }
         if (anchorA >= 0)
         {
-            auto result = Changes(a.first(anchorA), b.first(anchorB), splits + 1);
-            auto tail   = Changes(a.subspan(anchorA + 1), b.subspan(anchorB + 1), splits + 1);
+            auto result = Changes(a.first(anchorA), b.first(anchorB), stopping, splits + 1);
+            auto tail   = Changes(a.subspan(anchorA + 1), b.subspan(anchorB + 1), stopping, splits + 1);
             for (auto edit : tail)
             {
                 edit.oldStart += anchorA + 1;
@@ -156,6 +166,10 @@ Tokens Words(std::string_view line)
         const auto kind = group(line[pos]);
         while (kind && end < line.size() && group(line[end]) == kind)
             ++end;
+        // Minified or generated files may consist of millions of punctuation
+        // tokens. Highlight such a line as one change.
+        if (tokens.size() >= maxTokensPerLine)
+            return {line};
         tokens.push_back(line.substr(pos, end - pos));
         pos = end;
     }
@@ -190,26 +204,30 @@ GitOverlay CompareGitText(const std::shared_ptr<const std::string>& baseline, co
                           const std::atomic_bool& stopping)
 {
     GitOverlay result{baseline, {}};
-    if (!result.baseline || stopping || buffer.find('\0') != buffer.npos)
+    if (!result.baseline || stopping || buffer.size() > GitOverlayMaxBytes || baseline->size() > GitOverlayMaxBytes ||
+        buffer.find('\0') != buffer.npos)
         return result;
 
     std::vector<int> offsets;
     const auto       current = NormalizeGitText(buffer, &offsets);
-    if (current == *result.baseline)
+    if (stopping || current == *result.baseline || offsets.size() > GitOverlayMaxLines ||
+        std::count(baseline->begin(), baseline->end(), '\n') >= GitOverlayMaxLines)
         return result;
     const auto oldLines = Lines(*result.baseline), newLines = Lines(current);
-    for (auto edit : Changes(oldLines, newLines))
+    for (auto edit : Changes(oldLines, newLines, stopping))
     {
         if (stopping)
-            break;
+            return {baseline, {}};
         const int removed = edit.oldEnd - edit.oldStart, inserted = edit.newEnd - edit.newStart;
         const int paired = (std::min)(removed, inserted);
         GitHunk   hunk{(std::min)(edit.newStart, static_cast<int>(offsets.size()) - 1), paired, inserted - paired, {}};
         for (int i = 0; i < paired; ++i)
         {
+            if (stopping)
+                return {baseline, {}};
             const auto line     = newLines[edit.newStart + i];
             auto       oldWords = Words(oldLines[edit.oldStart + i]), newWords = Words(line);
-            for (auto span : Changes(oldWords, newWords))
+            for (auto span : Changes(oldWords, newWords, stopping))
             {
                 if (span.newStart == span.newEnd)
                     continue;
@@ -227,4 +245,21 @@ GitOverlay CompareGitText(const std::shared_ptr<const std::string>& baseline, co
         result.hunks.push_back(std::move(hunk));
     }
     return result;
+}
+
+int GitOverlay::adjacentLine(intptr_t current, bool forward) const
+{
+    if (forward)
+    {
+        for (const auto& hunk : hunks)
+            if (hunk.line > current)
+                return hunk.line;
+    }
+    else
+    {
+        for (auto it = hunks.rbegin(); it != hunks.rend(); ++it)
+            if (it->line < current)
+                return it->line;
+    }
+    return -1;
 }

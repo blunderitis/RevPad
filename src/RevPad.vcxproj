@@ -449,6 +449,16 @@
     <ClInclude Include="Document.h" />
     <ClInclude Include="GitStatus.h" />
     <ClInclude Include="GitOverlay.h" />
+    <ClInclude Include="ClangProtocol.h" />
+    <ClInclude Include="EditorHistory.h" />
+    <ClInclude Include="FunctionSignature.h" />
+    <ClInclude Include="GitPorcelain.h" />
+    <ClInclude Include="Indentation.h" />
+    <ClInclude Include="ReplaceAll.h" />
+    <ClInclude Include="SnippetFields.h" />
+    <ClInclude Include="TabState.h" />
+    <ClInclude Include="Folding.h" />
+    <ClInclude Include="Whitespace.h" />
     <ClInclude Include="DocumentManager.h" />
     <ClInclude Include="EditorConfigHandler.h" />
     <ClInclude Include="FileTree.h" />
@@ -598,6 +608,9 @@
       <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
     <ClCompile Include="GitDiff.cpp">
+      <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+    </ClCompile>
+    <ClCompile Include="Whitespace.cpp">
       <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
     <ClCompile Include="GitOverlay.cpp" />

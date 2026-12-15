@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Indentation.h"
 #include <gio/gio.h>
 #include <optional>
 #include <string>
@@ -17,7 +18,7 @@ using RevPad::Encoding;
 struct FileRules
 {
     bool useTabs = false, trim = false, finalNewline = false;
-    int tabWidth = 4, indent = 0;
+    int tabWidth = Indentation::defaultWidth, indent = 0;
     std::optional<Scintilla::EndOfLine> eol;
     std::optional<Encoding> encoding;
 };

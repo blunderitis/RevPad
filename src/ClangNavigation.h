@@ -13,8 +13,8 @@ struct ClangDocument
 struct ClangLocation
 {
     std::wstring path;
-    int line;
-    int column;
+    int line = 0;
+    int column = 0;
     std::string preview;
 };
 

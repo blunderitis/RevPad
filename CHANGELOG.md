@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Windows keeps the original tab open until the destination window accepts the transfer, including when opening a new window. Moving unsaved changes to an already open file no longer discards the edits.
+- Windows stops background work when closing a workspace or cancelling a search. The `/wait` option keeps waiting through copies and reloads of an open tab.
+- Fixed adjacent and zero-width Replace All matches, nested folding, and tab conversion in Windows. The desktop ports now share these editing commands and function discovery.
+- Windows handles repeated and nonconsecutive snippet fields and skips incomplete placeholders. You can close the plugin manager while the plugin list downloads.
+- RevPad checks saved undo and redo positions before restoring them and ignores corrupt history. Tab and indent widths outside 1–32 are ignored.
+- Code Review now identifies tracked edits even when Git is configured with `diff.noprefix`. Git change highlighting uses the same 8 MiB and 150,000-line limits across ports.
+
 - On Linux Wayland desktops such as GNOME, the editor window keeps its size between launches instead of growing each time it opens.
 
 - Open or drop multiple workspace folders and switch between their foldable headers. RevPad restores the list on startup and silently prunes missing folders.

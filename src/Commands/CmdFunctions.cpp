@@ -38,79 +38,32 @@ struct FunctionInfo
     std::string displayName;
 };
 
-static bool ParseName(const std::string& sig, std::string& name)
+namespace
 {
-    // Look for a ( of perhaps void x::f(whatever)
-    auto bracePos = sig.find('(');
-    if (bracePos != std::string::npos)
-    {
-        auto   wPos = sig.find_last_of("\t :,.", bracePos - 1, 5);
-        size_t sPos = (wPos == std::string::npos) ? 0 : wPos + 1;
-
-        // Functions returning pointer or reference will feature these symbols
-        // before the name. Ignore them. This logic is a bit C language based.
-        while (sPos < bracePos && (sig[sPos] == '*' || sig[sPos] == '&' || sig[sPos] == '^'))
-            ++sPos;
-        name.assign(sig, sPos, bracePos - sPos);
-        return !name.empty();
-    }
-    return false;
-}
-
-static bool FindNext(
-    const CScintillaWnd& edit,
-    Sci_PositionCR searchStart, Sci_PositionCR searchEnd,
-    const char*     searchTarget,
-    Sci_PositionCR& foundStart, Sci_PositionCR& foundEnd,
-    std::string& foundText, sptr_t& lineNum)
-{
-    // In debug mode, regex takes a *long* time.
-    Sci_TextToFind ttf{{searchStart, searchEnd}, searchTarget};
-    auto           findRet = edit.Scintilla().FindText(Scintilla::FindOption::RegExp | Scintilla::FindOption::Cxx11RegEx, &ttf);
-    if (findRet < 0)
-        return false;
-    foundStart = ttf.chrgText.cpMin;
-    char c     = static_cast<char>(edit.Scintilla().CharAt(foundStart));
-    foundEnd   = ttf.chrgText.cpMax;
-    auto e     = foundStart;
-    while (foundStart < foundEnd &&
-           (c == '\r' || c == '\n' || c == ';' || c == '}' || c == ' ' || c == '\t'))
-    {
-        ++e;
-        c = static_cast<char>(edit.Scintilla().CharAt(e));
-    }
-    foundStart    = e;
-    auto matchLen = foundEnd - foundStart;
-    if (matchLen < 0)
-        return false;
-    foundText.resize(matchLen + 1LL);
-    Sci_TextRange foundRange{foundStart, foundEnd, foundText.data()};
-    edit.Scintilla().GetTextRange(&foundRange);
-    foundText.resize(matchLen);
-    lineNum = static_cast<int>(edit.Scintilla().LineFromPosition(foundStart));
-    return true;
+constexpr int scanDelayMs = 1000;
+constexpr size_t defaultScanBytes = 1000 * 1024;
 }
 
 CCmdFunctions::CCmdFunctions(void* obj)
     : ICommand(obj)
-    , m_autoScanLimit(static_cast<size_t>(-1))
     , m_edit(g_hRes)
 {
-    // Need to restart BP if you change these settings but helps
-    // performance a little to inquire them here.
-    static constexpr wchar_t functionsSection[] = {L"functions"};
-    m_autoScan                                  = CIniSettings::Instance().GetInt64(functionsSection, L"autoscan", 1) != 0;
-    m_autoScanLimit                             = static_cast<long>(CIniSettings::Instance().GetInt64(functionsSection, L"autoscanlimit", 1024000));
-    if (!m_autoScanLimit)
-        m_autoScan = false;
-
+    auto& settings = CIniSettings::Instance();
+    const auto limit = settings.GetInt64(L"functions", L"autoscanlimit", defaultScanBytes);
+    m_autoScanLimit = limit < 0 ? static_cast<size_t>(-1) : static_cast<size_t>(limit);
     m_timerID = GetTimerID();
-    m_edit.InitScratch(g_hRes);
-
-    m_bThreadRunning = false;
-    m_bRunThread     = true;
-    m_thread         = std::thread(&CCmdFunctions::ThreadFunc, this);
-    m_thread.detach();
+    if (limit && settings.GetInt64(L"functions", L"autoscan", 1) && m_edit.InitScratch(g_hRes))
+    {
+        m_bRunThread = true;
+        try
+        {
+            m_thread = std::thread(&CCmdFunctions::ThreadFunc, this);
+        }
+        catch (const std::system_error&)
+        {
+            m_bRunThread = false; // The manual function list remains available.
+        }
+    }
 }
 
 HRESULT CCmdFunctions::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const PROPVARIANT* pPropVarCurrentValue, PROPVARIANT* pPropVarNewValue)
@@ -162,12 +115,7 @@ static bool SortByFunctionNameAndLineNum(const FunctionInfo& lhs, const Function
     if (*rhName == '~')
         ++rhName;
     auto result = _stricmp(lhName, rhName);
-    if (result < 0)
-        return true;
-    if (result == 0)
-        if (lhs.lineNum < rhs.lineNum)
-            return true;
-    return false;
+    return result < 0 || (result == 0 && lhs.lineNum < rhs.lineNum);
 }
 
 void CCmdFunctions::PopulateFunctions(IUICollectionPtr& collection)
@@ -197,7 +145,8 @@ void CCmdFunctions::PopulateFunctions(IUICollectionPtr& collection)
     std::vector<FunctionInfo> functions;
     {
         CScintillaWnd edit(g_hRes);
-        edit.InitScratch(g_hRes);
+        if (!edit.InitScratch(g_hRes))
+            return;
         edit.Scintilla().SetDocPointer(nullptr);
         edit.Scintilla().SetStatus(Scintilla::Status::Ok);
         edit.Scintilla().ClearAll();
@@ -208,21 +157,10 @@ void CCmdFunctions::PopulateFunctions(IUICollectionPtr& collection)
 #if defined(_DEBUG) || defined(PROFILING)
         ProfileTimer profileTimer(L"FunctionParse");
 #endif
-        sptr_t         lineNum = 0;
-        std::string    sig;
-        Sci_PositionCR docLength = static_cast<Sci_PositionCR>(edit.Scintilla().Length());
-        for (Sci_PositionCR searchStart = 0, foundStart, foundEnd;
-             FindNext(edit, searchStart, docLength,
-                      langData->functionRegex.c_str(),
-                      foundStart, foundEnd, sig, lineNum);
-             searchStart = foundEnd + 1)
-        {
-            FunctionSignature::Normalize(sig, langData->functionRegexTrim);
-            std::string name;
-            std::string nameAndArgs;
-            if (FunctionSignature::ParseSignature(sig, name, nameAndArgs))
-                functions.emplace_back(lineNum, std::move(name), std::move(nameAndArgs));
-        }
+        FunctionSignature::ForEach(edit.Scintilla(), langData->functionRegex, langData->functionRegexTrim,
+            [&](auto position, std::string name, std::string label) {
+                functions.push_back({edit.Scintilla().LineFromPosition(position), std::move(name), std::move(label)});
+            });
     }
     if (functions.empty())
         return;
@@ -299,9 +237,7 @@ void CCmdFunctions::TabNotify(TBHDR* ptbHdr)
         });
         if (found != m_fileData.end())
         {
-            auto workItem = *found;
-            m_fileData.erase(found);
-            m_fileData.push_back(std::move(workItem));
+            m_fileData.splice(m_fileData.end(), m_fileData, found);
         }
         else
         {
@@ -332,14 +268,9 @@ void CCmdFunctions::ScintillaNotify(SCNotification* pScn)
                 // Performance issues don't seem to warrant missing data yet
                 // (at least on my machine) during release mode testing but
                 // it is close to warranting it.
-                auto        docID = GetDocIdOfCurrentTab();
-                const auto& doc   = GetDocumentFromID(docID);
-                if (doc.m_bIsDirty)
-                {
-                    m_eventData.push_front(docID);
-                    SetWorkTimer(1000);
-                    InvalidateFunctionsSource();
-                }
+                const auto docID = GetDocIdOfCurrentTab();
+                if (HasDocumentID(docID) && GetDocumentFromID(docID).m_bIsDirty)
+                    QueueScan(docID);
             }
             break;
         default:
@@ -349,9 +280,8 @@ void CCmdFunctions::ScintillaNotify(SCNotification* pScn)
 
 void CCmdFunctions::OnTimer(UINT id)
 {
-    if (id == m_timerID)
+    if (id == m_timerID && m_bRunThread)
     {
-        const bool limitedScan   = m_autoScanLimit != static_cast<size_t>(-1);
         // first go through all events and create a WorkItem
         // for each of them, and add them to the thread data list
         // if necessary.
@@ -359,6 +289,8 @@ void CCmdFunctions::OnTimer(UINT id)
         bool       bWakeupThread = false;
         for (const auto& docId : m_eventData)
         {
+            if (!HasDocumentID(docId))
+                continue;
             const auto& doc  = GetDocumentFromID(docId);
             const auto& lang = doc.GetLanguage();
             if (lang.empty())
@@ -379,7 +311,7 @@ void CCmdFunctions::OnTimer(UINT id)
             OnOutOfScope(
                 m_edit.Scintilla().SetDocPointer(nullptr););
             size_t lengthDoc = m_edit.Scintilla().Length();
-            if (limitedScan && lengthDoc > m_autoScanLimit)
+            if (lengthDoc > m_autoScanLimit)
                 continue;
             WorkItem w;
             w.m_lang = lang;
@@ -438,10 +370,17 @@ void CCmdFunctions::OnTimer(UINT id)
 
 void CCmdFunctions::OnDocumentOpen(DocID id)
 {
-    m_eventData.erase(std::remove(m_eventData.begin(), m_eventData.end(), id), m_eventData.end());
-    m_eventData.push_front(id);
+    QueueScan(id);
+}
+
+void CCmdFunctions::QueueScan(DocID id)
+{
     InvalidateFunctionsSource();
-    SetWorkTimer(1000);
+    if (!m_bRunThread || !id.IsValid())
+        return;
+    std::erase(m_eventData, id);
+    m_eventData.push_front(id);
+    SetWorkTimer(scanDelayMs);
 }
 
 void CCmdFunctions::OnDocumentClose(DocID id)
@@ -480,45 +419,33 @@ void CCmdFunctions::OnDocumentClose(DocID id)
             }
         }
     }
-    m_eventData.erase(std::remove(m_eventData.begin(), m_eventData.end(), id), m_eventData.end());
+    std::erase(m_eventData, id);
+    std::lock_guard lock(m_fileDataMutex);
+    std::erase_if(m_fileData, [id](const WorkItem& item) { return item.m_id == id; });
 }
 
-void CCmdFunctions::OnClose()
+// WM_CLOSE may be cancelled. The command handler destroys commands while
+// their main window and autocomplete data are still alive.
+CCmdFunctions::~CCmdFunctions()
 {
-    m_bRunThread = false;
     {
-        std::unique_lock<std::mutex> lock(m_fileDataMutex);
-        m_fileData.push_back(WorkItem());
-        m_fileDataCv.notify_one();
+        std::lock_guard lock(m_fileDataMutex);
+        m_bRunThread = false;
     }
-    // Wait for function processing to finish as exiting while a thread
-    // is running can (and has been observed to) cause a crash that can leave
-    // modified files half saved.
-    // Function processing can take a long time (though usually only in debug mode)
-    // in some situations.
-    // e.g. when loading a large number of files from a saved session and exiting or
-    // due to opening several tabs fairly quickly, such as when cursoring through files
-    // in the find/replace dialog's list view (using the find files button).
-    constexpr std::chrono::microseconds sleepPeriod(100);
-    while (m_bThreadRunning)
-        std::this_thread::sleep_for(sleepPeriod);
+    m_fileDataCv.notify_one();
+    if (m_thread.joinable())
+        m_thread.join();
 }
 
 void CCmdFunctions::OnDocumentSave(DocID id, bool bSaveAs)
 {
     if (bSaveAs)
-    {
-        m_eventData.push_front(id);
-        InvalidateFunctionsSource();
-        SetWorkTimer(1000);
-    }
+        QueueScan(id);
 }
 
 void CCmdFunctions::OnLangChanged()
 {
-    m_eventData.push_front(GetDocIdOfCurrentTab());
-    InvalidateFunctionsSource();
-    SetWorkTimer(1000);
+    QueueScan(GetDocIdOfCurrentTab());
 }
 
 void CCmdFunctions::SetWorkTimer(int ms) const
@@ -531,23 +458,17 @@ void CCmdFunctions::ThreadFunc()
 {
     bool bAutoComplete = CIniSettings::Instance().GetInt64(L"View", L"autocomplete", 1) != 0;
 
-    m_bThreadRunning   = true;
     do
     {
         WorkItem work;
         {
             std::unique_lock<std::mutex> lock(m_fileDataMutex);
-            m_fileDataCv.wait(lock, [&] {
-                return !m_fileData.empty();
-            });
-            if (!m_fileData.empty())
-            {
-                work = std::move(m_fileData.back());
-                m_fileData.pop_back();
-            }
+            m_fileDataCv.wait(lock, [&] { return !m_bRunThread || !m_fileData.empty(); });
+            if (!m_bRunThread)
+                return;
+            work = std::move(m_fileData.back());
+            m_fileData.pop_back();
         }
-        if (!m_bRunThread)
-            break;
 
         auto sData = CUnicodeUtils::StdGetUnicode(work.m_data);
         if (!work.m_regex.empty())
@@ -571,22 +492,11 @@ void CCmdFunctions::ThreadFunc()
                         continue;
                     auto sig = CUnicodeUtils::StdGetUTF8(match->str());
                     FunctionSignature::Normalize(sig, work.m_trimTokens);
-                    if (std::string name; ParseName(sig, name))
+                    if (std::string name, label; FunctionSignature::ParseSignature(sig, name, label))
                     {
                         acMap[name] = AutoCompleteType::Code;
                         std::lock_guard<std::recursive_mutex> lock(m_langDataMutex);
                         m_langData[work.m_lang].insert(std::move(name));
-                    }
-                    if (work.m_currentPos >= 0)
-                    {
-                        auto startPos = std::distance(sData.cbegin(), match->first);
-                        auto endPos   = std::distance(sData.cbegin(), match->second);
-                        if ((std::abs(startPos - work.m_currentPos) < 10) ||
-                            (std::abs(endPos - work.m_currentPos) < 10) ||
-                            (startPos < work.m_currentPos && endPos > work.m_currentPos))
-                        {
-                            continue;
-                        }
                     }
                 }
                 if (!acMap.empty())
@@ -642,7 +552,6 @@ void CCmdFunctions::ThreadFunc()
         SetWorkTimer(0);
 
     } while (m_bRunThread);
-    m_bThreadRunning = false;
 }
 
 void CCmdFunctions::InvalidateFunctionsSource()

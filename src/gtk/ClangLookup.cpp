@@ -1,7 +1,7 @@
 #include "ClangLookup.h"
 
 #include <json-c/json.h>
-#include <charconv>
+#include "../ClangProtocol.h"
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -31,6 +31,7 @@ json_object* string(const std::string& value)
 
 json_object* field(json_object* value, const char* key)
 {
+    if (!json_object_is_type(value, json_type_object)) return nullptr;
     json_object* member = nullptr;
     json_object_object_get_ex(value, key, &member);
     return member;
@@ -56,7 +57,22 @@ public:
         g_object_unref(launcher);
         if (!process)
             throw failure(error);
-        reader = std::thread([this] { read(); });
+        try
+        {
+            reader = std::thread([this] {
+                try { read(); }
+                catch (...) { /* Wake the waiting request as for a disconnected pipe. */ }
+                std::lock_guard lock(mutex);
+                closed = true;
+                ready.notify_all();
+            });
+        }
+        catch (...)
+        {
+            stop();
+            g_object_unref(process);
+            throw;
+        }
     }
 
     ~Server()
@@ -80,6 +96,7 @@ public:
 
     std::vector<SourceLocation> lookup(std::vector<SourceBuffer>& docs, int line, int column, LookupKind kind)
     {
+        if (docs.empty()) return {};
         std::map<std::string,std::string> current;
         for (auto& doc : docs)
         {
@@ -124,9 +141,15 @@ public:
         auto add = [&](json_object* location) {
             auto* uri = field(location, "uri");
             auto* pos = field(field(location, "range"), "start");
-            if (uri && pos && g_str_has_prefix(json_object_get_string(uri), "file:"))
-                locations.push_back({json_object_get_string(uri), json_object_get_int(field(pos, "line")),
-                    json_object_get_int(field(pos, "character"))});
+            auto* row = field(pos, "line");
+            auto* col = field(pos, "character");
+            if (!json_object_is_type(uri, json_type_string) || !g_str_has_prefix(json_object_get_string(uri), "file:") ||
+                !json_object_is_type(row, json_type_int) || !json_object_is_type(col, json_type_int))
+                return;
+            auto line = ClangProtocol::integer(json_object_get_double(row));
+            auto column = ClangProtocol::integer(json_object_get_double(col));
+            if (line && column)
+                locations.push_back({json_object_get_string(uri), *line, *column});
         };
         if (json_object_is_type(result, json_type_array))
             for (size_t i = 0; i < json_object_array_length(result); ++i)
@@ -165,7 +188,7 @@ private:
         int id = ++serial;
         send(method, params, id);
         std::unique_lock lock(mutex);
-        if (!ready.wait_for(lock, std::chrono::seconds(30), [&] { return closed || replies.contains(id); }))
+        if (!ready.wait_for(lock, ClangProtocol::requestTimeout, [&] { return closed || replies.contains(id); }))
             throw std::runtime_error("clangd did not respond within 30 seconds.");
         if (!replies.contains(id))
             throw std::runtime_error("clangd disconnected.");
@@ -180,42 +203,34 @@ private:
 
     void read()
     {
-        auto* stream = g_data_input_stream_new(g_subprocess_get_stdout_pipe(process));
-        g_data_input_stream_set_newline_type(stream, G_DATA_STREAM_NEWLINE_TYPE_CR_LF);
-        while (true)
+        std::unique_ptr<GDataInputStream, decltype(&g_object_unref)> stream(
+            g_data_input_stream_new(g_subprocess_get_stdout_pipe(process)), g_object_unref);
+        g_data_input_stream_set_newline_type(stream.get(), G_DATA_STREAM_NEWLINE_TYPE_CR_LF);
+        auto readLine = [&](std::string& line) {
+            gsize size;
+            std::unique_ptr<gchar, decltype(&g_free)> header(
+                g_data_input_stream_read_line(stream.get(), &size, nullptr, nullptr), g_free);
+            if (!header)
+                return false;
+            line.assign(header.get(), size);
+            return true;
+        };
+        while (auto length = ClangProtocol::contentLength(readLine))
         {
-            size_t length = 0;
-            gchar* header;
-            while ((header = g_data_input_stream_read_line(stream, nullptr, nullptr, nullptr)))
-            {
-                std::string_view value(header);
-                bool end = value.empty();
-                if (value.starts_with("Content-Length: "))
-                    std::from_chars(value.data() + 16, value.data() + value.size(), length);
-                g_free(header);
-                if (end)
-                    break;
-            }
-            if (!length || length > 64 * 1024 * 1024)
-                break;
-            std::string body(length, '\0');
+            std::string body(*length, '\0');
             gsize got = 0;
-            if (!g_input_stream_read_all(G_INPUT_STREAM(stream), body.data(), length, &got, nullptr, nullptr) || got != length)
+            if (!g_input_stream_read_all(G_INPUT_STREAM(stream.get()), body.data(), *length, &got, nullptr, nullptr) || got != *length)
                 break;
             Json message(json_tokener_parse(body.c_str()));
             if (!message)
                 break;
-            if (auto* id = field(message.get(), "id"); id && !field(message.get(), "method"))
+            if (auto* id = field(message.get(), "id"); json_object_is_type(id, json_type_int) && !field(message.get(), "method"))
             {
                 std::lock_guard lock(mutex);
                 replies.emplace(json_object_get_int(id), std::move(message));
                 ready.notify_all();
             }
         }
-        g_object_unref(stream);
-        std::lock_guard lock(mutex);
-        closed = true;
-        ready.notify_all();
     }
 };
 

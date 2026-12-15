@@ -37,8 +37,8 @@ constexpr int REDONLY_IMG_INDEX = 2;
 
 struct TBHDR
 {
-    NMHDR hdr;
-    int   tabOrigin;
+    NMHDR hdr{};
+    int   tabOrigin = -1;
 };
 
 struct CloseButtonZone
