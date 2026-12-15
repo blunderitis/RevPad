@@ -1212,9 +1212,28 @@ DocID CDocumentManager::GetIdForPath(const std::wstring& path) const
     return {};
 }
 
+void CDocumentManager::RegisterWaiter(DocID id, const std::wstring& name)
+{
+    if (!HasDocumentID(id) || !name.starts_with(L"BowPad_"))
+        return;
+
+    CAutoGeneralHandle mutex = OpenMutex(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name.c_str());
+    if (!mutex)
+        return;
+    // The launcher creates an unowned mutex. Never block the UI for a caller.
+    const DWORD status = WaitForSingleObject(mutex, 0);
+    if (status != WAIT_OBJECT_0 && status != WAIT_ABANDONED)
+        return;
+    m_waiters.emplace(id, Waiter(mutex.Detach()));
+    CAutoGeneralHandle ready = OpenEvent(EVENT_MODIFY_STATE, FALSE, (name + L"_").c_str());
+    if (ready)
+        SetEvent(ready);
+}
+
 void CDocumentManager::RemoveDocument(DocID id)
 {
     const auto& doc = GetDocumentFromID(id);
     m_scratchScintilla.Scintilla().ReleaseDocument(doc.m_document);
     m_documents.erase(id);
+    m_waiters.erase(id);
 }

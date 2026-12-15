@@ -10,6 +10,18 @@
 #include "../../src/gtk/WorkspaceGit.h"
 #include "../../src/gtk/Workspace.h"
 #include "../../src/EditorHistory.h"
+#include "../../src/GitOverlay.h"
+#include "../../src/GitPorcelain.h"
+#include "../../src/ReplaceAll.h"
+#include "../../src/TabState.h"
+#include "../../src/SnippetFields.h"
+#include "../../src/Indentation.h"
+#include "../../src/Folding.h"
+#include "../../src/FunctionSignature.h"
+#include "../../src/gtk/TextFormat.h"
+#include "../../src/ClangProtocol.h"
+#include "../../src/gtk/SessionUndo.h"
+#include <sstream>
 #include "../../src/IncludeGraph.h"
 #include "Scintilla.h"
 #include "ScintillaWidget.h"
@@ -30,6 +42,137 @@ void check(bool condition, const char* message)
 {
     if (!condition)
         throw std::runtime_error(message);
+}
+
+void checkCore()
+{
+    std::vector<SnippetField> fields{{7, 0, 3}, {2, 4, 5}, {7, 6, 9}};
+    check(snippetOrder(fields, 9) == std::vector<int>{2, 7, 0} && fields.back().start == 9,
+          "Sparse or repeated snippet placeholders lost their navigation order");
+    fields[0].adjust(1, 5, false, true);
+    check(fields[0].start == 0 && fields[0].end == 1, "Overlapping deletion inverted a placeholder");
+    fields.back().adjust(9, 3, true, false);
+    check(fields.back().start == 12 && fields.back().end == 12, "Editing a field left the final caret behind");
+
+    std::string name, label;
+    check(FunctionSignature::ParseSignature("int *resolve (int n)", name, label) && name == "resolve" &&
+          label == "resolve (int n)" && FunctionSignature::ParseSignature("x longProperty", name, label) &&
+          name == "longProperty" && !FunctionSignature::ParseSignature("(broken)", name, label),
+          "Incorrect function or property name");
+    check(Indentation::parseWidth("4") == 4 && !Indentation::parseWidth("0") && !Indentation::parseWidth("-1") &&
+          !Indentation::parseWidth("3abc") && !Indentation::parseWidth("2147483647") && !Indentation::parseWidth(""),
+          "Unsafe indentation width accepted");
+    auto length = [](const char* headers) {
+        std::istringstream input(headers);
+        return ClangProtocol::contentLength([&](std::string& line) { return bool(std::getline(input, line)); });
+    };
+    check(length("Content-Type: json\ncontent-length:\t42 \n\n") == 42, "Valid clangd headers rejected");
+    for (auto headers : {"", "Content-Length: 42\n", "Content-Length: 1\nContent-Length: 2\n\n",
+                         "Content-Length: 1x\n\n", "Content-Length: 0\n\n", "Content-Length: 999999999999999999999999\n\n",
+                         "Content-Length: -1\n\n", "Content-Length: 67108865\n\n"})
+        check(!length(headers), "Invalid clangd headers accepted");
+    check(ClangProtocol::integer(0) == 0 && !ClangProtocol::integer(-1) && !ClangProtocol::integer(1.5) &&
+          !ClangProtocol::integer(1e30), "Invalid source coordinates accepted");
+
+    using namespace std::string_view_literals;
+    auto records = "R  dir/new\nfile\0old file\0 C copy\0original\0??  leading space\0"sv;
+    auto moved = nextGitStatus(records);
+    auto copied = nextGitStatus(records);
+    auto added = nextGitStatus(records);
+    check(moved && moved->renamed() && moved->path == "dir/new\nfile" && moved->original == "old file" &&
+          copied && !copied->renamed() && copied->original == "original" &&
+          added && added->path == " leading space" && records.empty(), "Git porcelain paths lost record boundaries");
+    for (auto bad : {" M "sv, " M x"sv, " M!name\0"sv, "R  new\0"sv, "R  new\0old"sv, " C a\0\0"sv})
+        check(!nextGitStatus(bad), "Incomplete Git status entry accepted");
+
+    std::atomic_bool stop{false};
+    const auto base = std::make_shared<const std::string>("one\ntwo\nthree\n");
+    const auto overlay = CompareGitText(base, "1\r\ntwo\r\n3\r\n", stop);
+    check(overlay.hunks.size() == 2 && overlay.adjacentLine(0, true) == 2 && overlay.adjacentLine(2, false) == 0 &&
+          overlay.adjacentLine(2, true) < 0 && overlay.adjacentLine(0, false) < 0, "Diff navigation wrapped or skipped a hunk");
+    check(CompareGitText(base, std::string("a\0b", 3), stop).hunks.empty(), "Binary file received a Git overlay");
+    stop = true;
+    check(CompareGitText(base, "changed", stop).hunks.empty(), "Cancelled comparison returned changes");
+
+    auto read = [](const std::wstring& data) {
+        std::wistringstream input(data);
+        return readTabState(input, [](const std::wstring& encoded, std::string& decoded) {
+            decoded = "a";
+            return encoded == L"YQ==";
+        });
+    };
+    const std::wstring header = L"0*0*0*1*0*0*640*5*";
+    const auto serialized = header + L"2*1*4*1*1*0*-1*256*0*YQ==*";
+    const auto state = read(serialized);
+    check(state && state->m_lineStateVector == std::vector<Scintilla::Line>{1, 4} &&
+          state->m_undoData.m_actions.size() == 1, "Tab transfer duplicated folds or lost history");
+    for (size_t n = 0; n < serialized.size(); ++n)
+        check(!read(serialized.substr(0, n)), "Truncated tab state accepted");
+    for (auto tail : {L"-1*0*", L"2147483647*", L"0*999999999999999999999*", L"0*0*extra",
+                      L"0*1*2*0*-1*0*0*YQ==*", L"0*1*1*0*-1*0*0*bad*"})
+        check(!read(header + tail), "Malformed tab state accepted");
+}
+
+void checkEditing(Scintilla::ScintillaCall& editor)
+{
+    auto text = [&] { return editor.StringOfRange({0, editor.Length()}); };
+    editor.SetText("a()b()");
+    std::vector<std::string> names;
+    FunctionSignature::ForEach(editor, R"([a-z]\(\))", {}, [&](auto, auto name, auto) { names.push_back(name); });
+    check(names == std::vector<std::string>{"a", "b"}, "Adjacent function declarations were skipped");
+    FunctionSignature::ForEach(editor, "$", {}, [&](auto, auto, auto) { check(false, "Empty function listed"); });
+
+    editor.SetText("outer\ninner\nbody\nend");
+    Folding::ensureStyled(editor);
+    using Scintilla::FoldLevel;
+    const auto base = static_cast<int>(FoldLevel::Base);
+    const auto header = static_cast<int>(FoldLevel::HeaderFlag);
+    editor.SetFoldLevel(0, static_cast<FoldLevel>(base | header));
+    editor.SetFoldLevel(1, static_cast<FoldLevel>((base + 4) | header));
+    editor.SetFoldLevel(2, static_cast<FoldLevel>(base + 8));
+    editor.SetFoldLevel(3, FoldLevel::Base);
+    auto label = [](auto count) { return std::to_string(count); };
+    Folding::toggleLevel(editor, 1, label);
+    check(editor.FoldExpanded(0) && !editor.FoldExpanded(1), "Nested fold relied on consecutive lexer levels");
+    Folding::toggleLevel(editor, 1, label);
+    Folding::toggleLevel(editor, 0, label);
+    check(!editor.FoldExpanded(0) && editor.FoldExpanded(1), "Level zero did not select the outer fold");
+    Folding::toggleLevel(editor, 0, label);
+    editor.SetText("éaaaa!");
+    editor.EmptyUndoBuffer();
+    editor.SetSearchFlags(Scintilla::FindOption::None);
+    check(Search::replaceAll(editor, "a", "aaa", 2, 4) == 2 && text() == "éaaaaaaaa!",
+          "Replace All skipped an adjacent match or escaped the selection");
+    editor.Undo();
+    check(text() == "éaaaa!" && !editor.CanUndo(), "Replace All did not undo as a unit");
+    editor.SetReadOnly(true);
+    check(!Search::replaceAll(editor, "a", "", 0, editor.Length()) && text() == "éaaaa!", "Read-only replacement succeeded");
+    editor.SetReadOnly(false);
+    editor.SetText("é\r\nb");
+    editor.SetSearchFlags(Scintilla::FindOption::RegExp);
+    check(Search::replaceAll(editor, "$", "!", 0, editor.Length()) == 2 && text() == "é!\r\nb!",
+          "Zero-width replacement damaged CRLF or repeated at EOF");
+    editor.SetSearchFlags(Scintilla::FindOption::None);
+    editor.SetText("abc");
+    editor.EmptyUndoBuffer();
+    editor.AppendText(1, "x");
+    const auto history = sessionUndoHistory(editor);
+    const auto encoded = history.find("eA==");
+    check(encoded != std::string::npos, "Missing undo text in saved history");
+    auto corrupt = history;
+    corrupt.insert(encoded, "!");
+    check(!restoreSessionUndo(editor, corrupt) && !restoreSessionUndo(editor, history.substr(0, history.size() / 2)),
+          "Corrupt session data restored");
+    check(!EditorHistory::Restore(editor, {{0, 3, "x"}}, 2, 0, -1) &&
+          !EditorHistory::Restore(editor, {{1, -1, "x"}}, 0, 0, -1) &&
+          !EditorHistory::Restore(editor, {{0, 4, "x"}}, 1, 0, -1) &&
+          !EditorHistory::Restore(editor, {{1, 4, "x"}}, 0, 0, -1) &&
+          !EditorHistory::Restore(editor, {{2, 0, "x"}}, 0, 0, -1), "Invalid undo or redo state accepted");
+    editor.Undo();
+    check(text() == "abc", "Invalid restore replaced live undo history");
+    editor.Redo();
+    check(restoreSessionUndo(editor, history), "Valid history could not be restored after corruption");
+    editor.EmptyUndoBuffer();
 }
 
 struct Fixture
@@ -151,6 +294,47 @@ void checkReview(const fs::path& home)
 
 void checkProjectTools(const fs::path& home)
 {
+    // Exercise both early exits while the child is still producing output.
+    auto* before = g_main_context_get_thread_default();
+    for (bool cancel : {false, true})
+    {
+        std::atomic_bool stopped{false};
+        bool handled = false;
+        try
+        {
+            ReviewPlatform::run("/bin/sh", {"-c", "printf 'ready\\n'; sleep 5"}, home, home / "test.log", stopped,
+                [&](const std::string& line) {
+                    check(line == "ready", "Unexpected process output");
+                    if (!cancel) throw std::runtime_error("Cannot display diagnostic");
+                    stopped = true;
+                });
+        }
+        catch (const std::runtime_error& error)
+        {
+            handled = std::string_view(error.what()) == (cancel ? "Cancelled" : "Cannot display diagnostic");
+        }
+        check(handled && g_main_context_get_thread_default() == before, "Failed build leaked its event context or error");
+    }
+    std::string output;
+    const auto command = ReviewPlatform::run("/bin/sh", {"-c", "printf 'first\\r\\nlast'"}, home,
+        home / "test.log", false, [&](const std::string& line) { output += "[" + line + "]"; });
+    check(!command.code && output == "[first][last]", "Retry lost the last partial line or included old output");
+
+    const auto rulesDir = home / "widths";
+    fs::create_directories(rulesDir);
+    std::ofstream(rulesDir / ".editorconfig") << "root = true\n[*]\nindent_size = 2147483647\ntab_width = 0\n"
+                                              "[valid.cpp]\nindent_size = tab\ntab_width = 6\n";
+    auto rulesFor = [&](const char* name) {
+        auto* file = g_file_new_for_path((rulesDir / name).c_str());
+        auto rules = fileRules(file);
+        g_object_unref(file);
+        return rules;
+    };
+    auto invalid = rulesFor("invalid.cpp");
+    auto valid = rulesFor("valid.cpp");
+    check(invalid.indent == 0 && invalid.tabWidth == Indentation::defaultWidth &&
+          (valid.indent == 0 || valid.indent == 6) && valid.tabWidth == 6,
+          "EditorConfig supplied an unsafe width or broke indent_size=tab");
     auto root = home / "mixed project";
     fs::create_directories(root / "native");
     fs::create_directories(root / "rust/src");
@@ -1136,6 +1320,7 @@ void run(const fs::path& home)
     }
     action("new");
     auto whitespace = editor(book);
+    checkEditing(whitespace);
     whitespace.SetTabWidth(4);
     whitespace.SetText("é\tname  \r\n\t\"x\ty\"  \r\n");
     auto textOf = [&] { return whitespace.StringOfRange({0, whitespace.Length()}); };
@@ -1553,7 +1738,7 @@ void run(const fs::path& home)
     }, &searched);
     action("find-folder");
     waitFor([&] { return searched; }, "Folder search did not return results");
-    check(editor(book).SelectionStart() == std::string("🌙 café ").size() &&
+    check(editor(book).SelectionStart() == static_cast<Scintilla::Position>(std::string_view("🌙 café ").size()) &&
           editor(book).StringOfRange({editor(book).SelectionStart(), editor(book).SelectionEnd()}) == "test42",
           "Folder regex, file filtering, or UTF-8 result navigation failed");
     auto filters = Preferences::get().history("folder-search", "patterns");
@@ -2433,6 +2618,11 @@ int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 2 && std::string_view(argv[1]) == "--core")
+        {
+            checkCore();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--recover")
         {
             gtk_init(nullptr, nullptr);

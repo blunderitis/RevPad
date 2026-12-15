@@ -28,6 +28,4 @@ using GitStatusMap = std::map<std::wstring, GitMark, GitPathLess>;
 bool HasTrackedGitChanges(const std::wstring& directory, const std::atomic_bool& stopping);
 GitStatusMap ReadGitStatus(const GitDirectories& directories, const std::atomic_bool& stopping);
 
-
-constexpr size_t GitOverlayMaxBytes = 8 * 1024 * 1024;
 bool ReadGitBlob(const std::wstring& name, std::string& bytes, const std::atomic_bool& stopping);

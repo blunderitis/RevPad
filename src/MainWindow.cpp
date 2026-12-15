@@ -208,6 +208,7 @@ constexpr char                URL_REG_EXPR[]                     = {"\\b[A-Za-z+
 constexpr size_t              URL_REG_EXPR_LENGTH                = _countof(URL_REG_EXPR) - 1;
 
 constexpr int                 TIMER_DRAFTS                       = 106;
+constexpr UINT                WM_TABWINDOWREADY                 = WM_APP + 21;
 constexpr int                 TIMER_GITSTATUS                    = 105;
 constexpr int                 TIMER_UPDATECHECK                  = 101;
 constexpr int                 TIMER_SELCHANGE                    = 102;
@@ -223,17 +224,7 @@ BOOL                          closeAllDoAll                      = FALSE;
 ResponseToCloseTab            responseToCloseTab                 = ResponseToCloseTab::CloseWithoutSaving;
 } // namespace
 
-inline bool IsHexDigitString(const char* str)
-{
-    for (int i = 0; str[i]; ++i)
-    {
-        if (!isxdigit(str[i]))
-            return false;
-    }
-    return true;
-}
-
-static bool ShowFileSaveDialog(HWND hParentWnd, const std::wstring& title, const std::wstring fileExt, UINT extIndex, std::wstring& path)
+static bool ShowFileSaveDialog(HWND hParentWnd, const std::wstring& title, const std::wstring& fileExt, UINT extIndex, std::wstring& path)
 {
     PreserveChdir      keepCwd;
     IFileSaveDialogPtr pfd;
@@ -332,7 +323,6 @@ CMainWindow::CMainWindow(HINSTANCE hInst, const WNDCLASSEX* wcx /* = nullptr*/)
     , m_oldPt{0, 0}
     , m_fileTreeVisible(true)
     , m_bPathsToOpenMRU(true)
-    , m_tabMoveMod(false)
     , m_bIgnoreFileChanges(false)
     , m_initLine(0)
     , m_insertionIndex(-1)
@@ -733,7 +723,7 @@ HWND CMainWindow::FindAppMainWindow(HWND hStartWnd, bool* isThisInstance) const
     std::wstring myClassName = GetWindowClassName();
     while (hStartWnd)
     {
-        wchar_t classname[257]; // docs for WNDCLASS state that a class name is max 256 chars.
+        wchar_t classname[257]{}; // docs for WNDCLASS state that a class name is max 256 chars.
         GetClassName(hStartWnd, classname, _countof(classname));
         if (myClassName.compare(classname) == 0)
             break;
@@ -855,6 +845,9 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             HandleDropFiles(hDrop, true);
         }
         break;
+        case WM_TABWINDOWREADY:
+            AcceptTabWindow(reinterpret_cast<HWND>(wParam));
+            return 0;
         case WM_COPYDATA:
         {
             if (lParam == 0)
@@ -878,15 +871,12 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
         case WM_MOVETODESKTOP2:
         {
             IVirtualDesktopManager* pvdm = nullptr;
-            if (SUCCEEDED(CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pvdm))))
+            if (SUCCEEDED(CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pvdm))) && pvdm)
             {
-                if (pvdm)
-                {
-                    GUID guid{};
-                    if (SUCCEEDED(pvdm->GetWindowDesktopId(reinterpret_cast<HWND>(lParam), &guid)))
-                        pvdm->MoveWindowToDesktop(*this, guid);
-                    SetForegroundWindow(*this);
-                }
+                GUID guid{};
+                if (SUCCEEDED(pvdm->GetWindowDesktopId(reinterpret_cast<HWND>(lParam), &guid)))
+                    pvdm->MoveWindowToDesktop(*this, guid);
+                SetForegroundWindow(*this);
                 pvdm->Release();
             }
             return TRUE;
@@ -1565,7 +1555,7 @@ void CMainWindow::RefreshGitOverlay()
     }
     auto& sci = m_editor.Scintilla();
     const auto length = sci.Length();
-    if (path.empty() || length > static_cast<Scintilla::Position>(GitOverlayMaxBytes) || sci.LineCount() > 150000)
+    if (path.empty() || !fitsGitOverlay(length, sci.LineCount()))
     {
         if (!m_overlay.hunks.empty())
         {
@@ -1612,20 +1602,9 @@ void CMainWindow::NavigateGitChange(bool forward)
         return;
     auto& sci = m_editor.Scintilla();
     const auto line = sci.LineFromPosition(sci.CurrentPos());
-    const auto& hunks = m_overlay.hunks;
-    int target;
-    if (forward)
-    {
-        auto it = std::find_if(hunks.begin(), hunks.end(), [line](const auto& hunk) { return hunk.line > line; });
-        if (it == hunks.end()) return;
-        target = it->line;
-    }
-    else
-    {
-        auto it = std::find_if(hunks.rbegin(), hunks.rend(), [line](const auto& hunk) { return hunk.line < line; });
-        if (it == hunks.rend()) return;
-        target = it->line;
-    }
+    const int target = m_overlay.adjacentLine(line, forward);
+    if (target < 0)
+        return;
     sci.EnsureVisible(target);
     sci.GotoLine(target);
     SetFocus(m_editor);
@@ -2398,7 +2377,11 @@ void CMainWindow::HandleAfterInit()
     CMRU::Instance().Load();
     LoadWorkspaceFolders();
     CCommandHandler::Instance().BeforeLoad();
-    if (m_elevatePath.empty() && m_tabMovePath.empty())
+    CCmdLineParser parser(GetCommandLine());
+    const auto source = parser.HasVal(L"receivetab")
+                            ? reinterpret_cast<HWND>(static_cast<UINT_PTR>(parser.GetLongLongVal(L"receivetab")))
+                            : nullptr;
+    if (m_elevatePath.empty() && !source)
         RestoreDrafts();
 
     if ((m_pathsToOpen.size() == 1) && (PathIsDirectory(m_pathsToOpen.begin()->first.c_str())))
@@ -2412,8 +2395,7 @@ void CMainWindow::HandleAfterInit()
     }
     else if (m_pathsToOpen.size() > 0)
     {
-        CCmdLineParser parser(GetCommandLine());
-        unsigned int   openFlags = 0;
+        unsigned int openFlags = 0;
         if (!parser.HasKey(L"newifmissing"))
             openFlags |= OpenFlags::AskToCreateIfMissing;
         else
@@ -2435,19 +2417,7 @@ void CMainWindow::HandleAfterInit()
             if (idx >= 0)
             {
                 if (parser.HasVal(L"waitMutex"))
-                {
-                    std::wstring mutexName = parser.GetVal(L"waitMutex");
-                    auto         docId     = m_tabBar.GetIDFromIndex(idx);
-                    auto&        doc       = m_docManager.GetModDocumentFromID(docId);
-                    doc.m_aliveMutex       = CreateMutex(nullptr, false, mutexName.c_str());
-                    assert(GetLastError() == ERROR_ALREADY_EXISTS);
-                    WaitForSingleObject(doc.m_aliveMutex, INFINITE);
-                    // now signal the waiting process that we have the mutex
-                    auto evt = CreateEvent(nullptr, TRUE, FALSE, (mutexName + L"_").c_str());
-                    SetEvent(evt);
-                    ResetEvent(evt);
-                    CloseHandle(evt);
-                }
+                    m_docManager.RegisterWaiter(m_tabBar.GetIDFromIndex(idx), parser.GetVal(L"waitMutex"));
                 if (line != static_cast<size_t>(-1))
                     GoToLine(line);
             }
@@ -2462,14 +2432,6 @@ void CMainWindow::HandleAfterInit()
         m_elevateSavePath.clear();
     }
 
-    if (!m_tabMovePath.empty())
-    {
-        TabMove(m_tabMovePath, m_tabMoveSavePath, m_tabMoveMod, m_initLine, m_tabMoveTitle, m_tabMovePosInfoPath);
-        m_tabMovePath.clear();
-        m_tabMoveSavePath.clear();
-        m_tabMoveTitle.clear();
-        m_tabMovePosInfoPath.clear();
-    }
     EnsureAtLeastOneTab();
     if (!m_fileTree.HasExplicitWorkspace() && !m_workspaceFolders.empty())
     {
@@ -2487,13 +2449,14 @@ void CMainWindow::HandleAfterInit()
     }
     m_fileTree.EnableDocumentTracking();
 
-    std::thread([=] {
-        bool bNewer = CAppUtils::CheckForUpdate(false);
-        if (bNewer)
-            PostMessage(m_hwnd, WM_UPDATEAVAILABLE, 0, 0);
+    std::thread([window = m_hwnd] {
+        if (CAppUtils::CheckForUpdate(false))
+            PostMessage(window, WM_UPDATEAVAILABLE, 0, 0);
     }).detach();
 
     CCommandHandler::Instance().AfterInit();
+    if (source && FindAppMainWindow(source) == source)
+        PostMessage(source, WM_TABWINDOWREADY, reinterpret_cast<WPARAM>(m_hwnd), 0);
 }
 
 void CMainWindow::ResizeChildWindows()
@@ -2695,113 +2658,6 @@ bool CMainWindow::SaveDoc(DocID docID, const std::wstring& path)
     if (doc.m_saveCallback)
         doc.m_saveCallback();
     return true;
-}
-
-// TODO! Get rid of TabMove, make callers use OpenFileAs
-
-// Happens when the user drags a tab out and drops it over a BowPad window.
-// path is the temporary file that contains the latest document.
-// savePath is the file we want to save the temporary file over and then use.
-void CMainWindow::TabMove(const std::wstring& path, const std::wstring& savePath, bool bMod, long line, const std::wstring& title, const std::wstring& posInfoPath)
-{
-    std::wstring filepath = CPathUtils::GetLongPathname(path);
-
-    auto         docID    = m_docManager.GetIdForPath(filepath);
-    if (!docID.IsValid())
-        return;
-
-    int tab = m_tabBar.GetIndexFromID(docID);
-    m_tabBar.ActivateAt(tab);
-    auto& doc          = m_docManager.GetModDocumentFromID(docID);
-    doc.m_path         = CPathUtils::GetLongPathname(savePath);
-    doc.m_bIsDirty     = bMod;
-    doc.m_bNeedsSaving = bMod;
-    m_docManager.UpdateFileTime(doc, true);
-    m_editor.Scintilla().SetReadOnly(doc.m_bIsReadonly || doc.m_bIsWriteProtected);
-
-    std::wstring sFileName = CPathUtils::GetFileName(doc.m_path);
-    const auto&  lang      = CLexStyles::Instance().GetLanguageForDocument(doc, m_scratchEditor);
-    m_editor.SetupLexerForLang(lang);
-    doc.SetLanguage(lang);
-    RefreshAnnotations();
-
-    if (!title.empty())
-        m_tabBar.SetCurrentTitle(title.c_str());
-    else if (sFileName.empty())
-        m_tabBar.SetCurrentTitle(GetNewTabName().c_str());
-    else
-        m_tabBar.SetCurrentTitle(sFileName.c_str());
-
-    UpdateTab(docID);
-    UpdateCaptionBar();
-    UpdateStatusBar(true);
-
-    GoToLine(line);
-
-    if (!posInfoPath.empty())
-    {
-        std::wifstream file(posInfoPath);
-        if (file.is_open())
-        {
-            std::wstring posString;
-            file >> posString;
-            file.close();
-
-            std::vector<std::wstring> dataVec;
-            stringtok(dataVec, posString, false, L"*");
-
-            size_t   vecIdx = 0;
-            CPosData pos;
-            pos.m_nFirstVisibleLine = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_nWrapLineOffset   = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_nStartPos         = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_nEndPos           = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_xOffset           = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_nSelMode          = static_cast<Scintilla::SelectionMode>(_wtoi(dataVec[vecIdx++].c_str()));
-            pos.m_nScrollWidth      = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_lastStyleLine     = _wtoi(dataVec[vecIdx++].c_str());
-            size_t nLineStates      = _wtoi(dataVec[vecIdx++].c_str());
-            pos.m_lineStateVector.resize(nLineStates);
-            for (size_t i = 0; i < nLineStates; ++i)
-            {
-                pos.m_lineStateVector.push_back(_wtoi(dataVec[vecIdx++].c_str()));
-            }
-            size_t nUndoActions = _wtoi(dataVec[vecIdx++].c_str());
-            if (nUndoActions)
-            {
-                pos.m_undoData.m_currentAction = _wtoi(dataVec[vecIdx++].c_str());
-                pos.m_undoData.m_savePoint     = _wtoi(dataVec[vecIdx++].c_str());
-                pos.m_undoData.m_tentative     = _wtoi(dataVec[vecIdx++].c_str());
-                for (size_t i = 0; i < nUndoActions; ++i)
-                {
-                    CUndoAction a;
-                    a.m_type     = _wtoi(dataVec[vecIdx++].c_str());
-                    a.m_position = _wtoi(dataVec[vecIdx++].c_str());
-                    a.m_text     = CStringUtils::base64_decode(CUnicodeUtils::StdGetUTF8(dataVec[vecIdx++]));
-                    pos.m_undoData.m_actions.push_back(a);
-                }
-            }
-            if (vecIdx == dataVec.size())
-            {
-                m_editor.RestoreCurrentPos(pos);
-            }
-        }
-    }
-
-    m_fileTree.SetPath(CPathUtils::GetParentDirectory(savePath), false);
-    ResizeChildWindows();
-
-    DeleteFile(filepath.c_str());
-}
-
-void CMainWindow::SetTabMove(const std::wstring& path, const std::wstring& savePath, bool bMod, long line, const std::wstring& title, const std::wstring& posInfoPath)
-{
-    m_tabMovePath        = path;
-    m_tabMoveSavePath    = savePath;
-    m_tabMoveMod         = bMod;
-    m_initLine           = line;
-    m_tabMoveTitle       = title;
-    m_tabMovePosInfoPath = posInfoPath;
 }
 
 void CMainWindow::SetElevatedSave(const std::wstring& path, const std::wstring& savePath, long line)
@@ -3138,6 +2994,7 @@ bool CMainWindow::CloseTab(int closingTabIndex, bool force /* = false */, bool q
     // SCI_SetDocPointer is necessary so the reference count of the document
     // is decreased and the memory can be released.
     m_editor.Scintilla().SetDocPointer(nullptr);
+    std::erase_if(m_pendingTabMoves, [&](const auto& entry) { return entry.second.id == closingTabId; });
     m_docManager.RemoveDocument(closingTabId);
 
     int tabCount     = m_tabBar.GetItemCount();
@@ -3196,7 +3053,7 @@ bool CMainWindow::CloseAllTabs(bool quitting)
 void CMainWindow::SetFileToOpen(const std::wstring& path, size_t line)
 {
     auto list = GetFileListFromGlobPath(path);
-    for (const auto p : list)
+    for (const auto& p : list)
     {
         m_pathsToOpen[p] = line;
     }
@@ -3804,31 +3661,14 @@ void CMainWindow::HandleDwellStart(const SCNotification& scn)
     if (sWord.empty())
         return;
 
-    // Short form or long form html color e.g. #F0F or #FF00FF
-    // Make sure the string is hexadecimal
-    if (sWord[0] == '#' && (sWord.size() == 4 || sWord.size() == 7 || sWord.size() == 9) && IsHexDigitString(sWord.c_str() + 1))
+    // #RGB, #RRGGBB and eight-digit colors with alpha.
+    if (sWord.front() == '#' && (sWord.size() == 4 || sWord.size() == 7 || sWord.size() == 9) &&
+        sWord.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos)
     {
-        bool        ok     = false;
-        COLORREF    color  = 0;
-
-        // Note: could use std::stoi family of functions but they throw
-        // range exceptions etc. and VC reports those in the debugger output
-        // window. That's distracting and gives the impression something
-        // is drastically wrong when it isn't, so we don't use those.
-
-        std::string strNum = sWord.substr(1); // Drop #
-        if (strNum.size() == 3)               // short form .e.g. F0F
-        {
-            ok = GDIHelpers::ShortHexStringToCOLORREF(strNum, &color);
-        }
-        else if (strNum.size() == 6) // normal/long form, e.g. FF00FF
-        {
-            ok = GDIHelpers::HexStringToCOLORREF(strNum, &color);
-        }
-        else if (strNum.size() == 8) // normal/long form with alpha, e.g. 00FF00FF
-        {
-            ok = GDIHelpers::HexStringToCOLORREF(strNum, &color);
-        }
+        COLORREF color = 0;
+        auto digits = sWord.substr(1);
+        const bool ok = digits.size() == 3 ? GDIHelpers::ShortHexStringToCOLORREF(digits, &color)
+                                           : GDIHelpers::HexStringToCOLORREF(digits, &color);
         if (ok)
         {
             // Don't display hex with # as that means web color hex triplet
@@ -3850,12 +3690,11 @@ void CMainWindow::HandleDwellStart(const SCNotification& scn)
     const size_t  rgbLen = wcslen(rgb);
     if (_wcsnicmp(wWord.c_str(), rgb, rgbLen) == 0)
     {
-        // get the word up to the closing bracket
-        int maxlength = 20;
-        while ((static_cast<char>(m_editor.Scintilla().CharAt(++selEnd)) != ')') && --maxlength)
-        {
-        }
-        if (maxlength == 0)
+        constexpr auto maxRgbLength = sizeof("RGB(0xFF, 0xFF, 0xFF)") - 1;
+        const auto limit = (std::min)(m_editor.Scintilla().Length(), selEnd + static_cast<Scintilla::Position>(maxRgbLength));
+        while (selEnd < limit && m_editor.Scintilla().CharAt(selEnd) != ')')
+            ++selEnd;
+        if (selEnd >= limit)
             return;
         sWord = m_editor.GetTextRange(static_cast<long>(selStart), static_cast<long>(selEnd));
         wWord = CUnicodeUtils::StdGetUnicode(sWord);
@@ -3863,7 +3702,9 @@ void CMainWindow::HandleDwellStart(const SCNotification& scn)
         // Grab the data the between brackets that follows the word RGB,
         // if there looks to be 3 elements to it, try to parse each r,g,b element
         // as a number in decimal, hex or octal.
-        wWord = wWord.substr(rgbLen, (wWord.length() - rgbLen));
+        if (wWord.size() < rgbLen)
+            return;
+        wWord.erase(0, rgbLen);
         CStringUtils::TrimLeadingAndTrailing(wWord, std::wstring(L"()"));
         int                       r = 0, g = 0, b = 0;
         std::vector<std::wstring> vec;
@@ -3871,7 +3712,8 @@ void CMainWindow::HandleDwellStart(const SCNotification& scn)
         if (vec.size() == 3 &&
             CAppUtils::TryParse(vec[0].c_str(), r, false, 0, 0) &&
             CAppUtils::TryParse(vec[1].c_str(), g, false, 0, 0) &&
-            CAppUtils::TryParse(vec[2].c_str(), b, false, 0, 0))
+            CAppUtils::TryParse(vec[2].c_str(), b, false, 0, 0) &&
+            r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255)
         {
             // Display the item back as RGB(r,g,b) where each is decimal
             // (since they can already see any other element type that might have used,
@@ -4606,10 +4448,6 @@ int CMainWindow::OpenFile(const std::wstring& file, unsigned int openFlags)
             }
             doc.SetLanguage(CLexStyles::Instance().GetLanguageForDocument(doc, m_scratchEditor));
 
-            if (CPathUtils::PathCompare(filepath, m_tabMovePath) == 0)
-            {
-                filepath = m_tabMoveSavePath;
-            }
             // check if the file is special, i.e. if we need to do something
             // when the file is saved
             auto sExt = CStringUtils::to_lower(CPathUtils::GetFileExtension(doc.m_path));
@@ -4683,25 +4521,25 @@ bool CMainWindow::OpenFileAs(const std::wstring& tempPath, const std::wstring& r
 {
     // If we can't open it, not much we can do.
     m_bIgnoreFileChanges = true;
-    OnOutOfScope(m_bIgnoreFileChanges = false;) if (OpenFile(tempPath, 0) < 0)
-    {
-        DeleteFile(tempPath.c_str());
+    OnOutOfScope(m_bIgnoreFileChanges = false;)
+    if (OpenFile(tempPath, 0) < 0)
         return false;
-    }
 
     std::wstring filepath = CPathUtils::GetLongPathname(tempPath);
 
     // Get the id for the document we just loaded,
     // it'll currently have a temporary name.
     auto         docID    = m_docManager.GetIdForPath(filepath);
-    auto&        doc      = m_docManager.GetModDocumentFromID(docID);
+    if (!docID.IsValid())
+        return false;
+    auto& doc = m_docManager.GetModDocumentFromID(docID);
     doc.m_path            = CPathUtils::GetLongPathname(realpath);
     doc.m_bIsDirty        = bModified;
     doc.m_bNeedsSaving    = bModified;
     m_docManager.UpdateFileTime(doc, true);
     std::wstring sFileName = CPathUtils::GetFileName(doc.m_path);
     const auto&  lang      = CLexStyles::Instance().GetLanguageForDocument(doc, m_scratchEditor);
-    m_editor.Scintilla().SetReadOnly(doc.m_bIsReadonly);
+    m_editor.Scintilla().SetReadOnly(doc.m_bIsReadonly || doc.m_bIsWriteProtected);
     m_editor.SetupLexerForLang(lang);
     doc.SetLanguage(lang);
     UpdateTab(docID);
@@ -4712,7 +4550,6 @@ bool CMainWindow::OpenFileAs(const std::wstring& tempPath, const std::wstring& r
         m_tabBar.SetCurrentTitle(sFileName.c_str());
     UpdateCaptionBar();
     UpdateStatusBar(true);
-    DeleteFile(tempPath.c_str());
 
     return true;
 }
@@ -4843,7 +4680,13 @@ void CMainWindow::HandleDropFiles(HDROP hDrop, bool externalDrop)
 
 void CMainWindow::HandleCopyDataCommandLine(const COPYDATASTRUCT& cds)
 {
-    CCmdLineParser parser(static_cast<LPCWSTR>(cds.lpData));
+    if (!cds.lpData || !cds.cbData || cds.cbData % sizeof(wchar_t))
+        return;
+    const auto text = static_cast<LPCWSTR>(cds.lpData);
+    const auto length = cds.cbData / sizeof(wchar_t);
+    if (text[length - 1] != L'\0' || wmemchr(text, L'\0', length - 1))
+        return;
+    CCmdLineParser parser(text);
     LPCTSTR        path = parser.GetVal(L"path");
     if (path)
     {
@@ -4863,19 +4706,13 @@ void CMainWindow::HandleCopyDataCommandLine(const COPYDATASTRUCT& cds)
                 openFlags |= OpenFlags::AskToCreateIfMissing;
             else
                 openFlags |= OpenFlags::NewIfMissing;
-            for (const auto p : list)
+            for (const auto& p : list)
             {
                 auto idx = OpenFile(p, openFlags);
                 if (idx >= 0)
                 {
                     if (parser.HasVal(L"waitMutex"))
-                    {
-                        auto  docId      = m_tabBar.GetIDFromIndex(idx);
-                        auto& doc        = m_docManager.GetModDocumentFromID(docId);
-                        doc.m_aliveMutex = CreateMutex(nullptr, true, parser.GetVal(L"waitMutex"));
-                        assert(GetLastError() == ERROR_ALREADY_EXISTS);
-                        WaitForSingleObject(doc.m_aliveMutex, INFINITE);
-                    }
+                        m_docManager.RegisterWaiter(m_tabBar.GetIDFromIndex(idx), parser.GetVal(L"waitMutex"));
                     if (parser.HasVal(L"line"))
                     {
                         GoToLine(static_cast<size_t>(parser.GetLongLongVal(L"line") - 1));
@@ -4889,7 +4726,7 @@ void CMainWindow::HandleCopyDataCommandLine(const COPYDATASTRUCT& cds)
         // find out if there are paths specified without the key/value pair syntax
         int      nArgs     = 0;
 
-        LPCWSTR* szArgList = const_cast<LPCWSTR*>(CommandLineToArgvW(static_cast<LPCWSTR>(cds.lpData), &nArgs));
+        LPCWSTR* szArgList = const_cast<LPCWSTR*>(CommandLineToArgvW(text, &nArgs));
         OnOutOfScope(LocalFree(szArgList););
         if (!szArgList)
             return;
@@ -4920,20 +4757,14 @@ void CMainWindow::HandleCopyDataCommandLine(const COPYDATASTRUCT& cds)
                         openFlags |= OpenFlags::AskToCreateIfMissing;
                     else
                         openFlags |= OpenFlags::NewIfMissing;
-                    for (const auto p : list)
+                    for (const auto& p : list)
                     {
                         auto idx = OpenFile(p, openFlags);
                         if (idx >= 0)
                         {
                             ++filesOpened;
                             if (parser.HasVal(L"waitMutex"))
-                            {
-                                auto  docId      = m_tabBar.GetIDFromIndex(idx);
-                                auto& doc        = m_docManager.GetModDocumentFromID(docId);
-                                doc.m_aliveMutex = CreateMutex(nullptr, true, parser.GetVal(L"waitMutex"));
-                                assert(GetLastError() == ERROR_ALREADY_EXISTS);
-                                WaitForSingleObject(doc.m_aliveMutex, INFINITE);
-                            }
+                                m_docManager.RegisterWaiter(m_tabBar.GetIDFromIndex(idx), parser.GetVal(L"waitMutex"));
                         }
                     }
                 }
@@ -4947,144 +4778,41 @@ void CMainWindow::HandleCopyDataCommandLine(const COPYDATASTRUCT& cds)
     }
 }
 
-// FIXME/TODO:
-// If both instances have the same document loaded,
-// things get tricky:
-//
-// Currently, if one instance instructs another instance to
-// load a document the first instance already has open,
-// the receiver will switch to it's own tab and copy of the document
-// and silently throw the senders document away.
-//
-// This may cause the sender to lose work if their document was modified
-// or more recent.
-// This is what happens currently but is arguably wrong.
-//
-// If the receiver refuses to load the document, the sender might not actually
-// have it open themselves and was just instructing the receiver to load it;
-// if the receiver refuses, nothing will happen and that would be also wrong.
-//
-// The receiver could load the senders document but the receiver might have
-// modified their version, in which case we don't know if it's
-// safe to replace it and if we silently do they may lose something.
-//
-// Even if the receivers document isn't modified, there is no
-// guarantee that the senders document is newer.
-//
-// The design probably needs to change so that the receiver asks
-// the user what to do if they try to move a document to another
-// when it's open in two places.
-//
-// The sender might also need to indicate to the receiver if it's ok
-// for the receiver to switch to an already loaded instance.
-//
-// For now, continue to do what we've always have, which is to
-// just switch to any existing document of the same name and
-// throw the senders copy away if there is a clash.
-//
-// Will revisit this later.
-
-// Returns true of the tab was moved in, else false.
-// Callers using SendMessage can check if the receiver
-// loaded the tab they sent before they close their tab
-// it was sent from.
-
-// TODO!: Moving a tab to another instance means losing
-// Undo history.
-// Consider warning about that or if the Undo history
-// could be saved and restored.
-
-// Called when a Tab is dropped over another instance of BowPad.
+// The sender closes its tab only after the receiver accepts the transfer.
 bool CMainWindow::HandleCopyDataMoveTab(const COPYDATASTRUCT& cds)
 {
-    std::wstring              paths = std::wstring(static_cast<const wchar_t*>(cds.lpData), cds.cbData / sizeof(wchar_t));
-    std::vector<std::wstring> dataVec;
-    stringtok(dataVec, paths, false, L"*");
-    if (dataVec.size() < 11)
-    {
-        APPVERIFY(false);
+    if (!cds.lpData || !cds.cbData || cds.cbData % sizeof(wchar_t))
         return false;
-    }
-
-#define DATAVECCHECK              \
-    if (dataVec.size() <= vecIdx) \
-    {                             \
-        APPVERIFY(false);         \
-        return false;             \
-    }
-
-    size_t       vecIdx   = 0;
-    std::wstring realPath = dataVec[vecIdx++];
-    std::wstring tempPath = dataVec[vecIdx++];
-    bool         bMod     = _wtoi(dataVec[vecIdx++].c_str()) != 0;
-
-    CPosData     pos;
-    pos.m_nFirstVisibleLine = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_nWrapLineOffset   = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_nStartPos         = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_nEndPos           = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_xOffset           = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_nSelMode          = static_cast<Scintilla::SelectionMode>(_wtoi(dataVec[vecIdx++].c_str()));
-    pos.m_nScrollWidth      = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_lastStyleLine     = _wtoi(dataVec[vecIdx++].c_str());
-    size_t nLineStates      = _wtoi(dataVec[vecIdx++].c_str());
-    pos.m_lineStateVector.resize(nLineStates);
-    for (size_t i = 0; i < nLineStates; ++i)
-    {
-        DATAVECCHECK;
-        pos.m_lineStateVector.push_back(_wtoi(dataVec[vecIdx++].c_str()));
-    }
-    size_t nUndoActions = _wtoi(dataVec[vecIdx++].c_str());
-    if (nUndoActions)
-    {
-        DATAVECCHECK;
-        pos.m_undoData.m_currentAction = _wtoi(dataVec[vecIdx++].c_str());
-        DATAVECCHECK;
-        pos.m_undoData.m_savePoint = _wtoi(dataVec[vecIdx++].c_str());
-        DATAVECCHECK;
-        pos.m_undoData.m_tentative = _wtoi(dataVec[vecIdx++].c_str());
-        for (size_t i = 0; i < nUndoActions; ++i)
-        {
-            CUndoAction a;
-            DATAVECCHECK;
-            a.m_type = _wtoi(dataVec[vecIdx++].c_str());
-            DATAVECCHECK;
-            a.m_position = _wtoi(dataVec[vecIdx++].c_str());
-            DATAVECCHECK;
-            a.m_text = CStringUtils::base64_decode(CUnicodeUtils::StdGetUTF8(dataVec[vecIdx++]));
-            pos.m_undoData.m_actions.push_back(a);
-        }
-    }
-    if (vecIdx != dataVec.size())
-    {
-        APPVERIFY(false);
+    std::wstring payload(static_cast<const wchar_t*>(cds.lpData), cds.cbData / sizeof(wchar_t));
+    if (payload.find(L'\0') != std::wstring::npos)
         return false;
-    }
-    // Unsaved files / New tabs have an empty real path.
+    std::wistringstream input(std::move(payload));
+    std::wstring realPath, tempPath, modified;
+    if (!std::getline(input, realPath, L'*') || !std::getline(input, tempPath, L'*') ||
+        !std::getline(input, modified, L'*') || (modified != L"0" && modified != L"1") ||
+        tempPath.empty() || (!realPath.empty() && !CPathUtils::PathCompare(realPath, tempPath)))
+        return false;
+    const auto pos = readTabState(input, decodeUndoText);
+    if (!pos)
+        return false;
 
-    if (!realPath.empty()) // If this is a saved file
+    const bool dirty = modified == L"1";
+    if (!realPath.empty())
     {
-        auto docID = m_docManager.GetIdForPath(realPath);
-        if (docID.IsValid()) // If it already exists switch to it.
+        const auto docID = m_docManager.GetIdForPath(realPath);
+        if (docID.IsValid())
         {
-            // TODO: we can lose work here, see notes above.
-            // The document we switch to may be the same.
-            // better to reject the move and return false or something.
-
-            int tab = m_tabBar.GetIndexFromID(docID);
-            m_tabBar.ActivateAt(tab);
-            DeleteFile(tempPath.c_str());
-
+            // Switching to the existing tab would discard the sender's edits.
+            if (dirty)
+                return false;
+            m_tabBar.ActivateAt(m_tabBar.GetIndexFromID(docID));
             return true;
         }
-        // If it doesn't exist, fall through to load it.
     }
-    bool opened = OpenFileAs(tempPath, realPath, bMod);
-    if (opened)
-    {
-        m_editor.RestoreCurrentPos(pos);
-    }
-    return opened;
+    if (!OpenFileAs(tempPath, realPath, dirty))
+        return false;
+    m_editor.RestoreCurrentPos(*pos);
+    return true;
 }
 
 static bool AskToCopyOrMoveFile(HWND hWnd, const std::wstring& filename, const std::wstring& hitpath, bool bCopy)
@@ -5123,96 +4851,93 @@ static bool AskToCopyOrMoveFile(HWND hWnd, const std::wstring& filename, const s
     return bDoIt;
 }
 
+void CMainWindow::SendTabToWindow(DocID id, HWND target)
+{
+    if (!m_docManager.HasDocumentID(id))
+        return;
+    if (m_tabBar.GetIndexFromID(id) < 0)
+        return;
+
+    auto& doc = m_docManager.GetModDocumentFromID(id);
+    const auto tempPath = CTempFiles::Instance().GetTempFilePath(true);
+    if (tempPath.empty())
+        return;
+    OnOutOfScope(DeleteFile(tempPath.c_str()););
+    if (!m_docManager.SaveFile(*this, doc, tempPath))
+        return;
+
+    CPosData current;
+    const bool active = m_tabBar.GetCurrentTabId() == id;
+    if (active)
+        m_editor.SaveCurrentPos(current);
+    const auto& pos = active ? current : doc.m_position;
+    std::wostringstream output;
+    output << doc.m_path << L'*' << tempPath << L'*'
+           << (doc.m_bIsDirty || doc.m_bNeedsSaving ? L"1*" : L"0*")
+           << pos.m_nFirstVisibleLine << L'*' << pos.m_nWrapLineOffset << L'*'
+           << pos.m_nStartPos << L'*' << pos.m_nEndPos << L'*' << pos.m_xOffset << L'*'
+           << static_cast<int>(pos.m_nSelMode) << L'*' << pos.m_nScrollWidth << L'*'
+           << pos.m_lastStyleLine << L'*' << pos.m_lineStateVector.size() << L'*';
+    for (auto line : pos.m_lineStateVector)
+        output << line << L'*';
+    const auto& undo = pos.m_undoData;
+    output << undo.m_actions.size() << L'*';
+    if (!undo.m_actions.empty())
+    {
+        output << undo.m_currentAction << L'*' << undo.m_savePoint << L'*' << undo.m_tentative << L'*';
+        for (const auto& action : undo.m_actions)
+            output << action.type << L'*' << action.position << L'*'
+                   << CUnicodeUtils::StdGetUnicode(CStringUtils::base64_encode(action.text)) << L'*';
+    }
+
+    auto data = output.str();
+    if (!output || data.size() > MAXDWORD / sizeof(wchar_t))
+        return;
+    COPYDATASTRUCT copy{CD_COMMAND_MOVETAB, static_cast<DWORD>(data.size() * sizeof(wchar_t)), data.data()};
+    // A successful launch does not imply that the other editor loaded the file.
+    // Only the receiving editor can acknowledge the move.
+    DWORD_PTR accepted = 0;
+    constexpr UINT transferTimeoutMs = 10000;
+    if (SendMessageTimeout(target, WM_COPYDATA, reinterpret_cast<WPARAM>(m_hwnd), reinterpret_cast<LPARAM>(&copy),
+                           SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, transferTimeoutMs, &accepted) && accepted)
+    {
+        const int index = m_tabBar.GetIndexFromID(id);
+        if (index >= 0)
+            CloseTab(index, true);
+    }
+    else
+        ::MessageBox(*this, L"Could not move the tab. The original is still open.", GetAppName().c_str(), MB_OK | MB_ICONERROR);
+}
+
+void CMainWindow::AcceptTabWindow(HWND target)
+{
+    DWORD pid = 0;
+    if (!target || !GetWindowThreadProcessId(target, &pid))
+        return;
+    auto it = m_pendingTabMoves.find(pid);
+    if (it == m_pendingTabMoves.end() || FindAppMainWindow(target) != target)
+        return;
+    auto move = std::move(it->second);
+    m_pendingTabMoves.erase(it);
+    if (WaitForSingleObject(move.process, 0) != WAIT_TIMEOUT || !m_docManager.HasDocumentID(move.id) ||
+        m_docManager.GetDocumentFromID(move.id).m_document != move.document)
+        return;
+    SendTabToWindow(move.id, target);
+}
+
 void CMainWindow::HandleTabDroppedOutside(int tab, POINT pt)
 {
-    // Start a new instance of BowPad with this dropped tab, or add this tab to
-    // the BowPad window the drop was done on. Then close this tab.
-    // First save the file to a temp location to ensure all unsaved mods are saved.
-    std::wstring tempPath     = CTempFiles::Instance().GetTempFilePath(true);
-    auto         docID        = m_tabBar.GetIDFromIndex(tab);
-    auto&        doc          = m_docManager.GetModDocumentFromID(docID);
-    HWND         hDroppedWnd  = WindowFromPoint(pt);
-
-    auto         getPosString = [&]() {
-        CPosData pos;
-        m_editor.SaveCurrentPos(pos);
-        std::wstring posString;
-
-        posString += std::to_wstring(pos.m_nFirstVisibleLine) + L"*";
-        posString += std::to_wstring(pos.m_nWrapLineOffset) + L"*";
-        posString += std::to_wstring(pos.m_nStartPos) + L"*";
-        posString += std::to_wstring(pos.m_nEndPos) + L"*";
-        posString += std::to_wstring(pos.m_xOffset) + L"*";
-        posString += std::to_wstring(static_cast<int>(pos.m_nSelMode)) + L"*";
-        posString += std::to_wstring(pos.m_nScrollWidth) + L"*";
-        posString += std::to_wstring(pos.m_lastStyleLine) + L"*";
-        posString += std::to_wstring(pos.m_lineStateVector.size()) + L"*";
-        for (size_t i = 0; i < pos.m_lineStateVector.size(); ++i)
-            posString += std::to_wstring(pos.m_lineStateVector[i]) + L"*";
-        posString += std::to_wstring(pos.m_undoData.m_actions.size()) + L"*";
-        if (!pos.m_undoData.m_actions.empty())
-        {
-            posString += std::to_wstring(pos.m_undoData.m_currentAction) + L"*";
-            posString += std::to_wstring(pos.m_undoData.m_savePoint) + L"*";
-            posString += std::to_wstring(pos.m_undoData.m_tentative) + L"*";
-            for (size_t i = 0; i < pos.m_undoData.m_actions.size(); ++i)
-            {
-                posString += std::to_wstring(pos.m_undoData.m_actions[i].m_type) + L"*";
-                posString += std::to_wstring(pos.m_undoData.m_actions[i].m_position) + L"*";
-                posString += CUnicodeUtils::StdGetUnicode(CStringUtils::base64_encode((pos.m_undoData.m_actions[i].m_text))) + L"*";
-            }
-        }
-        return posString;
-    };
-
-    if (hDroppedWnd)
+    if (tab < 0 || tab >= m_tabBar.GetItemCount())
+        return;
+    const auto docID = m_tabBar.GetIDFromIndex(tab);
+    if (!m_docManager.HasDocumentID(docID))
+        return;
+    auto& doc = m_docManager.GetModDocumentFromID(docID);
+    if (HWND hDroppedWnd = WindowFromPoint(pt))
     {
-        // If the drop target identifies a specific instance of BowPad found
-        // move the tab to that instance OR
-        // if not, create a new instance of BowPad and move the tab to that.
-
-        bool isThisInstance;
-        HWND hMainWnd = FindAppMainWindow(hDroppedWnd, &isThisInstance);
-        // Dropping on our own window shall create an new BowPad instance
-        // because the user doesn't want to be moving a tab around within
-        // the same instance of BowPad this way.
-        if (hMainWnd && !isThisInstance)
+        if (HWND target = FindAppMainWindow(hDroppedWnd); target && target != m_hwnd)
         {
-            // dropped on another BowPad Window, 'move' this tab to that BowPad Window
-            CDocument tempDoc = doc;
-            tempDoc.m_path    = tempPath;
-            bool bDummy       = false;
-            bool bModified    = doc.m_bIsDirty || doc.m_bNeedsSaving;
-            m_docManager.SaveFile(*this, tempDoc, bDummy);
-
-            COPYDATASTRUCT cpd  = {0};
-            cpd.dwData          = CD_COMMAND_MOVETAB;
-            std::wstring cpData = doc.m_path + L"*" + tempPath + L"*";
-            cpData += bModified ? L"1*" : L"0*";
-            cpData += getPosString();
-
-            cpd.lpData = static_cast<PVOID>(const_cast<LPWSTR>(cpData.c_str()));
-            cpd.cbData = static_cast<DWORD>(cpData.size() * sizeof(wchar_t));
-
-            // It's an important concept that the receiver can reject/be unable
-            // to load / handle the file/tab we are trying to move to them.
-            // We don't want the user to lose their work if that happens.
-            // So only close this tab if the move was successful.
-            bool moved = SendMessage(hMainWnd, WM_COPYDATA, reinterpret_cast<WPARAM>(m_hwnd), reinterpret_cast<LPARAM>(&cpd)) ? true : false;
-            if (moved)
-            {
-                // remove the tab
-                CloseTab(tab, true);
-            }
-            else
-            {
-                // TODO.
-                // On error, in theory the sender or receiver or both can display an error.
-                // Until it's clear what set of errors and handling is required just throw
-                // up a simple dialog box this side. In theory the receiver may even crash
-                // with no error, so probably some minimal message might be useful.
-                ::MessageBox(*this, L"Failed to move Tab.", GetAppName().c_str(), MB_OK | MB_ICONERROR);
-            }
+            SendTabToWindow(docID, target);
             return;
         }
         if ((hDroppedWnd == m_fileTree) && (!doc.m_path.empty()))
@@ -5231,10 +4956,8 @@ void CMainWindow::HandleTabDroppedOutside(int tab, POINT pt)
                     {
                         if (bCopy)
                         {
-                            CDocument tempDoc = doc;
-                            tempDoc.m_path    = destPath;
-                            bool bDummy       = false;
-                            m_docManager.SaveFile(*this, tempDoc, bDummy);
+                            if (!m_docManager.SaveFile(*this, doc, destPath))
+                                return;
                             OpenFile(destPath, OpenFlags::AddToMRU);
                         }
                         else
@@ -5251,40 +4974,22 @@ void CMainWindow::HandleTabDroppedOutside(int tab, POINT pt)
             }
         }
     }
-    CDocument tempDoc = doc;
-    tempDoc.m_path    = tempPath;
-    bool bDummy       = false;
-    bool bModified    = doc.m_bIsDirty || doc.m_bNeedsSaving;
-    m_docManager.SaveFile(*this, tempDoc, bDummy);
 
-    // have the plugins save any information for this document
-    // before we start the new process!
-    CCommandHandler::Instance().OnDocumentClose(docID);
-
-    auto           posTempPath = CTempFiles::Instance().GetTempFilePath(true);
-    std::wofstream ofs(posTempPath);
-    ofs << getPosString();
-    ofs.close();
-
-    // Start a new instance and open the tab there.
-    std::wstring modPath = CPathUtils::GetModulePath();
-    std::wstring cmdLine = CStringUtils::Format(L"/multiple /tabmove /savepath:\"%s\" /path:\"%s\" /line:%Id /title:\"%s\" /posinfopath:\"%s\"",
-                                                doc.m_path.c_str(), tempPath.c_str(),
-                                                m_editor.GetCurrentLineNumber() + 1,
-                                                m_tabBar.GetTitle(tab).c_str(), posTempPath.c_str());
-    if (bModified)
-        cmdLine += L" /modified";
-    SHELLEXECUTEINFO shExecInfo = {};
-    shExecInfo.cbSize           = sizeof(SHELLEXECUTEINFO);
-
-    shExecInfo.hwnd             = *this;
-    shExecInfo.lpVerb           = L"open";
-    shExecInfo.lpFile           = modPath.c_str();
-    shExecInfo.lpParameters     = cmdLine.c_str();
-    shExecInfo.nShow            = SW_NORMAL;
-
-    if (ShellExecuteEx(&shExecInfo))
-        CloseTab(tab, true);
+    // Wait for the child to finish initializing. Take the snapshot only then,
+    // so edits made while the child is starting are included in the move.
+    std::erase_if(m_pendingTabMoves, [&](const auto& entry) {
+        return entry.second.id == docID || WaitForSingleObject(entry.second.process, 0) != WAIT_TIMEOUT;
+    });
+    const auto executable = CPathUtils::GetModulePath();
+    auto command = L"\"" + executable + L"\" /multiple /receivetab:" + std::to_wstring(reinterpret_cast<UINT_PTR>(m_hwnd));
+    STARTUPINFO startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (CreateProcess(executable.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process))
+    {
+        CloseHandle(process.hThread);
+        m_pendingTabMoves.emplace(process.dwProcessId, PendingTabMove{docID, doc.m_document, std::move(process.hProcess)});
+    }
 }
 
 bool CMainWindow::ReloadTab(int tab, int encoding, bool dueToOutsideChanges)
@@ -5829,14 +5534,10 @@ void CMainWindow::SetTheme(bool dark)
     stringtok(tokens, version, false, L".");
     if (tokens.size() == 4)
     {
-        auto major = std::stol(tokens[0]);
-        // auto minor = std::stol(tokens[1]);
-        auto micro = std::stol(tokens[2]);
-        // auto build = std::stol(tokens[3]);
-
-        // the windows 10 update 1809 has the version
-        // number as 10.0.17763.10000
-        if (major == 10 && micro > 17762)
+        constexpr int windows10Build1809 = 17763;
+        int major, build;
+        if (CAppUtils::TryParse(tokens[0].c_str(), major) && CAppUtils::TryParse(tokens[2].c_str(), build) &&
+            major == 10 && build >= windows10Build1809)
             bCanChangeBackground = false;
     }
 
@@ -5844,7 +5545,7 @@ void CMainWindow::SetTheme(bool dark)
     if (SUCCEEDED(Win10Colors::GetAccentColor(accentColor)))
     {
         BYTE h = 0, s = 0, b = 0;
-        GDIHelpers::RGBToHSB(dark ? accentColor.accent : accentColor.accent, h, s, b);
+        GDIHelpers::RGBToHSB(accentColor.accent, h, s, b);
         UI_HSBCOLOR       aColor = UI_HSB(h, s, b);
 
         IPropertyStorePtr spPropertyStore;

@@ -32,6 +32,8 @@ bool           CCmdSelectTab::Execute()
     // we have to find out here which key was pressed and activate the
     // corresponding tab
     auto curTab = GetActiveTabIndex();
+    if (curTab < 0 || !GetTabCount())
+        return false;
     for (int key = 1; key < 9; ++key)
     {
         if ((GetKeyState(key + '0') & 0x8000) || (GetKeyState(key + VK_NUMPAD0) & 0x8000))
@@ -79,17 +81,7 @@ bool           CCmdSelectTab::Execute()
             if (foundIt == m_docIds.end())
                 m_docIds.push_back(docId);
         }
-        for (const auto& docId : m_docIds)
-        {
-            if (GetTabIndexFromDocID(docId) < 0)
-            {
-                auto foundIt = std::find(m_docIds.begin(), m_docIds.end(), docId);
-                if (foundIt != m_docIds.end())
-                {
-                    m_docIds.erase(foundIt);
-                }
-            }
-        }
+        std::erase_if(m_docIds, [this](DocID id) { return GetTabIndexFromDocID(id) < 0; });
         std::deque<std::tuple<std::wstring, DocID>> tablist;
         for (const auto& docId : m_docIds)
         {
@@ -97,19 +89,24 @@ bool           CCmdSelectTab::Execute()
             tablist.push_back(std::make_tuple(title, docId));
         }
         if (!m_dlg)
-            m_dlg = std::make_unique<TabListDialog>(GetScintillaWnd(),
-                                                    [this](DocID id) { TabActivateAt(GetTabIndexFromDocID(id)); });
+            m_dlg = std::make_unique<TabListDialog>(GetScintillaWnd(), [this](DocID id) {
+                if (int index = GetTabIndexFromDocID(id); index >= 0)
+                    TabActivateAt(index);
+            });
         if (tablist.size() < 2)
             return true;
         auto sz = m_dlg->SetTabList(std::move(tablist));
         RECT rect{};
         GetClientRect(GetScintillaWnd(), &rect);
         sz.cx = min(sz.cx, rect.right - rect.left);
-        sz.cy = min(sz.cy, rect.bottom - rect.top - 40);
+        constexpr long verticalInset = 20;
+        sz.cy = min(sz.cy, rect.bottom - rect.top - 2 * verticalInset);
+        if (sz.cx <= 0 || sz.cy <= 0)
+            return false;
         RECT wndRect{};
         wndRect.left   = (rect.right - rect.left) / 2 - sz.cx / 2;
         wndRect.right  = wndRect.left + sz.cx;
-        wndRect.top    = rect.top + 20;
+        wndRect.top    = rect.top + verticalInset;
         wndRect.bottom = wndRect.top + sz.cy;
 
         m_dlg->ShowModeless(g_hRes, IDD_EMPTYDLG, GetScintillaWnd(), false);
@@ -130,15 +127,11 @@ void CCmdSelectTab::TabNotify(TBHDR* ptbHdr)
 {
     if (ptbHdr->hdr.code == TCN_SELCHANGE)
     {
-        DocID docId   = GetDocIDFromTabIndex(GetActiveTabIndex());
-        auto  foundIt = std::find(m_docIds.begin(), m_docIds.end(), docId);
-        if (foundIt == m_docIds.end())
-            m_docIds.push_front(docId);
-        else
-        {
-            m_docIds.erase(foundIt);
-            m_docIds.push_front(docId);
-        }
+        const auto index = GetActiveTabIndex();
+        if (index < 0) return;
+        const auto docId = GetDocIDFromTabIndex(index);
+        std::erase(m_docIds, docId);
+        m_docIds.push_front(docId);
     }
 }
 
@@ -147,7 +140,7 @@ TabListDialog::TabListDialog(HWND hParent, std::function<void(DocID)>&& execFunc
     , m_textHeight(12)
     , m_hFont(nullptr)
     , m_currentItem(0)
-    , m_execFunction(execFunc)
+    , m_execFunction(std::move(execFunc))
 {
     NONCLIENTMETRICS ncm{};
     ncm.cbSize = sizeof(NONCLIENTMETRICS);
@@ -157,16 +150,19 @@ TabListDialog::TabListDialog(HWND hParent, std::function<void(DocID)>&& execFunc
 
 TabListDialog::~TabListDialog()
 {
+    CTheme::Instance().RemoveRegisteredCallback(m_themeCallbackId);
     if (m_hFont)
         DeleteObject(m_hFont);
 }
 
 SIZE TabListDialog::SetTabList(std::deque<std::tuple<std::wstring, DocID>>&& list)
 {
-    m_tabList             = list;
+    m_tabList             = std::move(list);
     const auto dpiSpacing = CDPIAware::Instance().Scale(*this, spacing);
     auto       dc         = CreateCompatibleDC(nullptr);
-    OnOutOfScope(ReleaseDC(nullptr, dc));
+    if (!dc)
+        return {};
+    OnOutOfScope(DeleteDC(dc));
     auto hOldFont = SelectObject(dc, m_hFont);
 
     SIZE sz{};
@@ -188,6 +184,13 @@ SIZE TabListDialog::SetTabList(std::deque<std::tuple<std::wstring, DocID>>&& lis
     return sz;
 }
 
+size_t TabListDialog::FirstVisibleItem(long height, long inset, long gap) const
+{
+    const auto row = (std::max)(1L, m_textHeight + gap);
+    const auto visible = static_cast<size_t>((std::max)(1L, (height - 2 * inset) / row));
+    return m_currentItem < visible ? 0 : m_currentItem + 1 - visible;
+}
+
 LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     UNREFERENCED_PARAMETER(lParam);
@@ -195,7 +198,8 @@ LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
     {
         case WM_INITDIALOG:
         {
-            CTheme::Instance().RegisterThemeChangeCallback(
+            CTheme::Instance().RemoveRegisteredCallback(m_themeCallbackId);
+            m_themeCallbackId = CTheme::Instance().RegisterThemeChangeCallback(
                 [this]() {
                     CTheme::Instance().SetThemeForDialog(*this, CTheme::Instance().IsDarkTheme());
                 });
@@ -214,7 +218,7 @@ LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
             break;
         case WM_KEYUP:
         {
-            if (wParam == VK_CONTROL)
+            if (wParam == VK_CONTROL && m_currentItem < m_tabList.size())
             {
                 ShowWindow(*this, SW_HIDE);
                 m_execFunction(std::get<1>(m_tabList[m_currentItem]));
@@ -230,7 +234,10 @@ LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
             GetClientRect(*this, &rect);
             const auto dpiSpacing = CDPIAware::Instance().Scale(*this, spacing);
             auto       dpiMargin  = CDPIAware::Instance().Scale(*this, margin);
-            auto       item       = static_cast<size_t>((pt.y - dpiMargin) / (m_textHeight + dpiSpacing));
+            if (pt.y < dpiMargin || pt.y >= rect.bottom - dpiMargin || m_textHeight + dpiSpacing <= 0)
+                break;
+            auto item = FirstVisibleItem(rect.bottom - rect.top, dpiMargin, dpiSpacing) +
+                        static_cast<size_t>((pt.y - dpiMargin) / (m_textHeight + dpiSpacing));
             if (item < m_tabList.size())
             {
                 ShowWindow(*this, SW_HIDE);
@@ -241,7 +248,7 @@ LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
         break;
         case WM_KEYDOWN:
         {
-            if (wParam == VK_TAB)
+            if (wParam == VK_TAB && !m_tabList.empty())
             {
                 auto shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
                 if (shift)
@@ -267,6 +274,11 @@ LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
         {
             PAINTSTRUCT ps;
             HDC         hdc = BeginPaint(*this, &ps);
+            if (m_currentItem >= m_tabList.size())
+            {
+                EndPaint(*this, &ps);
+                return 0;
+            }
             RECT        rect;
             GetClientRect(*this, &rect);
 
@@ -296,13 +308,7 @@ LRESULT TabListDialog::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lP
             auto           dpiMargin     = CDPIAware::Instance().Scale(*this, margin);
             constexpr auto mainDrawFlags = DT_SINGLELINE | DT_NOPREFIX | DT_TOP;
 
-            auto           maxItems      = static_cast<size_t>((rect.bottom - rect.top - dpiMargin - dpiMargin) / (m_textHeight + dpiSpacing));
-            size_t         indexToStart  = 0;
-            if (maxItems < m_tabList.size())
-            {
-                if (maxItems <= m_currentItem)
-                    indexToStart = m_currentItem - maxItems;
-            }
+            const auto indexToStart = FirstVisibleItem(rect.bottom - rect.top, dpiMargin, dpiSpacing);
             long   yPos  = dpiMargin;
             size_t index = 0;
             for (const auto& [title, docId] : m_tabList)

@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include "AppUtils.h"
 #include "CmdBookmarks.h"
 #include "ScintillaWnd.h"
 #include "StringUtils.h"
@@ -22,40 +23,46 @@
 namespace
 {
 constexpr auto g_bmColor = RGB(255, 0, 0);
+
+int bookmarkFileLimit()
+{
+    constexpr int defaultLimit = 30;
+    auto limit = CIniSettings::Instance().GetInt64(L"bookmarks", L"maxfiles", defaultLimit);
+    return limit >= 0 && limit <= INT_MAX ? static_cast<int>(limit) : defaultLimit;
+}
 }
 
 CCmdBookmarks::CCmdBookmarks(void* obj)
     : ICommand(obj)
 {
     auto& settings = CIniSettings::Instance();
-    int   maxFiles = static_cast<int>(settings.GetInt64(L"bookmarks", L"maxfiles", 30));
-    m_bookmarks.clear();
-    for (decltype(maxFiles) fileIndex = 0; fileIndex < maxFiles; ++fileIndex)
+    const auto maxFiles = bookmarkFileLimit();
+    for (int fileIndex = 0; fileIndex < maxFiles; ++fileIndex)
     {
-        std::wstring sKey           = CStringUtils::Format(L"file%d", fileIndex);
-        std::wstring sKeyLastOpened = sKey + L"LastOpened";
-        std::wstring sBmData        = settings.GetString(L"bookmarks", sKey.c_str(), L"");
-        if (!sBmData.empty())
+        const auto key = CStringUtils::Format(L"file%d", fileIndex);
+        std::wstring data = settings.GetString(L"bookmarks", key.c_str(), L"");
+        if (data.empty())
+            break; // The writer terminates the list with an empty entry.
+        std::vector<std::wstring> tokens;
+        stringtok(tokens, data, true, L"*");
+        if (tokens.size() < 2)
+            continue;
+        auto& [time, lines] = m_bookmarks[tokens.front()];
+        for (size_t i = 1; i < tokens.size(); ++i)
         {
-            std::vector<std::wstring> tokens;
-            stringtok(tokens, sBmData, true, L"*");
-            if (tokens.size() >= 1)
-            {
-                const std::wstring& filepath = tokens[0];
-                if (tokens.size() > 1)
-                {
-                    auto& [time, lines] = m_bookmarks[filepath];
-                    for (decltype(tokens.size()) li = 1; li < tokens.size(); ++li)
-                        lines.push_back(std::stoi(tokens[li]));
-                    time = settings.GetInt64(L"bookmarks", sKeyLastOpened.c_str(), 0);
-                }
-            }
+            int line;
+            if (CAppUtils::TryParse(tokens[i].c_str(), line) && line >= 0)
+                lines.push_back(line);
         }
+        time = settings.GetInt64(L"bookmarks", (key + L"LastOpened").c_str(), 0);
     }
 }
 
 void CCmdBookmarks::OnDocumentClose(DocID id)
 {
+    const auto maxFiles = bookmarkFileLimit();
+    if (!maxFiles)
+        return;
     auto&       settings = CIniSettings::Instance();
     const auto& doc      = GetDocumentFromID(id);
     auto        docPath  = doc.m_path;
@@ -88,12 +95,8 @@ void CCmdBookmarks::OnDocumentClose(DocID id)
     if (bModified)
     {
         // Save the bookmarks to the ini file
-        int maxFiles = static_cast<int>(settings.GetInt64(L"bookmarks", L"maxfiles", 30));
-
-        int fileNum  = 0;
-        if (maxFiles == 0)
-            return;
-        while (m_bookmarks.size() >= maxFiles)
+        int fileNum = 0;
+        while (m_bookmarks.size() > static_cast<size_t>(maxFiles))
         {
             // find the oldest one and remove it
             auto lowest = std::ranges::min_element(m_bookmarks, [&](const auto& a, const auto& b) {
@@ -117,8 +120,6 @@ void CCmdBookmarks::OnDocumentClose(DocID id)
             settings.SetString(L"bookmarks", sKey.c_str(), bmValue.c_str());
             settings.SetInt64(L"bookmarks", sKeyLastOpened.c_str(), std::get<0>(tup));
             ++fileNum;
-            if (fileNum >= maxFiles)
-                break;
         }
         std::wstring sKey = CStringUtils::Format(L"file%d", fileNum);
         settings.SetString(L"bookmarks", sKey.c_str(), L"");
@@ -138,6 +139,8 @@ void CCmdBookmarks::OnDocumentOpen(DocID id)
         const auto& [time, lines] = it->second;
         for (const auto line : lines)
         {
+            if (line < 0 || line >= Scintilla().LineCount())
+                continue;
             Scintilla().MarkerAdd(line, MARK_BOOKMARK);
             DocScrollAddLineColor(DOCSCROLLTYPE_BOOKMARK, line, g_bmColor);
         }

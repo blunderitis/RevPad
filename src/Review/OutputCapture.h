@@ -1,17 +1,45 @@
 #pragma once
 #include "ScannerPlatform.h"
+#include <exception>
 #include <fstream>
 #include <string_view>
 
 // Tail the combined compiler log while the child runs. A line may span several polls.
 namespace ReviewPlatform
 {
+inline constexpr unsigned outputPollMilliseconds = 60;
+
 class OutputCapture
 {
 public:
     OutputCapture(const fs::path& log, const OutputLine& sink) : path(log), emit(sink) {}
 
-    void drain(bool finished)
+    // A caller may fail while processing a diagnostic. Give the platform
+    // runner time to stop and reap the child before propagating that error.
+    bool poll() noexcept
+    {
+        if (error) return false;
+        try
+        {
+            drain();
+            return true;
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+            return false;
+        }
+    }
+
+    void finish()
+    {
+        if (error) std::rethrow_exception(error);
+        drain();
+        if (!partial.empty()) emit(partial);
+    }
+
+private:
+    void drain()
     {
         if (!emit) return;
         if (!input.is_open()) input.open(path, std::ios::binary);
@@ -35,9 +63,9 @@ public:
             }
             partial.append(bytes);
         } while (input);
-        if (finished && !partial.empty()) emit(partial);
     }
-private:
+
+    std::exception_ptr error;
     fs::path path;
     const OutputLine& emit;
     std::ifstream input;

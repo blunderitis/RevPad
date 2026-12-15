@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "../Indentation.h"
 #include "LauncherWait.h"
 #include "../AutoBraces.h"
 #include "RevealPosition.h"
@@ -1844,7 +1845,7 @@ void documentFormat(EditorTab& tab, bool defaults)
     }
     auto addWidth = [&](const char* title, int row, int current, int minimum) {
         auto* label = gtk_label_new_with_mnemonic(title);
-        auto* spin = gtk_spin_button_new_with_range(minimum, std::max(32, current), 1);
+        auto* spin = gtk_spin_button_new_with_range(minimum, Indentation::maxWidth, 1);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), current);
         gtk_label_set_xalign(GTK_LABEL(label), 0);
         gtk_label_set_mnemonic_widget(GTK_LABEL(label), spin);

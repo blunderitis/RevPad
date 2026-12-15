@@ -1,4 +1,5 @@
 #include "FindBar.h"
+#include "../ReplaceAll.h"
 #include "../ReplacementEscapes.h"
 #include "RevealPosition.h"
 #include "../EditorHistory.h"
@@ -116,14 +117,6 @@ bool FindBar::regexEnabled() const
     return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(regex));
 }
 
-void FindBar::replaceTarget(std::string_view with)
-{
-    if (regexEnabled())
-        editor.ReplaceTargetRE(with);
-    else
-        editor.ReplaceTarget(with);
-}
-
 bool FindBar::search(bool backwards)
 {
     std::string_view text = gtk_entry_get_text(GTK_ENTRY(query));
@@ -175,31 +168,14 @@ void FindBar::replace(bool all)
         editor.SetTargetRange(start, regexEnabled() ? editor.Length() : end);
         if (editor.SearchInTarget(text) == start && editor.TargetEnd() == end)
         {
-            replaceTarget(with);
+            Search::replaceTarget(editor, with);
             emptyMatch = start == end ? editor.TargetEnd() : -1;
             editor.SetSel(start == end ? editor.TargetEnd() : start, editor.TargetEnd());
         }
         search(false);
         return;
     }
-    size_t count = 0;
-    editor.BeginUndoAction();
-    Scintilla::Position start = 0;
-    editor.SetStatus(Scintilla::Status::Ok);
-    while (start <= editor.Length())
-    {
-        editor.SetTargetRange(start, editor.Length());
-        if (editor.SearchInTarget(text) < 0)
-            break;
-        bool empty = editor.TargetStart() == editor.TargetEnd();
-        bool atEnd = empty && editor.TargetStart() == editor.Length();
-        replaceTarget(with);
-        ++count;
-        if (atEnd)
-            break;
-        start = empty ? editor.PositionAfter(editor.TargetEnd()) : editor.TargetEnd();
-    }
-    editor.EndUndoAction();
+    const auto count = Search::replaceAll(editor, text, with, 0, editor.Length());
     emptyMatch = -1;
     std::string message = count ? "Replaced " + std::to_string(count) : "No matches";
     if (editor.Status() == Scintilla::Status::RegEx)

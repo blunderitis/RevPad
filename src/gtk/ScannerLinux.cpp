@@ -50,6 +50,7 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
 {
     if (stop)
         throw std::runtime_error("Cancelled");
+    OutputCapture capture(log, combinedOutput);
     auto* launcher = g_subprocess_launcher_new(combinedOutput ? G_SUBPROCESS_FLAGS_STDERR_MERGE : G_SUBPROCESS_FLAGS_STDERR_SILENCE);
     if (combinedOutput)
         g_subprocess_launcher_set_child_setup(launcher, +[](gpointer) { setpgid(0, 0); }, nullptr, nullptr);
@@ -82,20 +83,18 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
         g_subprocess_wait_finish(G_SUBPROCESS(object), result, nullptr);
         *static_cast<bool*>(data) = true;
     }, &done);
-    auto* tick = g_timeout_source_new(60);
+    auto* tick = g_timeout_source_new(outputPollMilliseconds);
     g_source_set_callback(tick, +[](gpointer) -> gboolean { return G_SOURCE_CONTINUE; }, nullptr, nullptr);
     g_source_attach(tick, context);
-    OutputCapture capture(log, combinedOutput);
     const char* id = g_subprocess_get_identifier(process);
     pid_t group = combinedOutput && id ? static_cast<pid_t>(g_ascii_strtoll(id, nullptr, 10)) : 0;
     while (!done)
     {
-        if (stop)
+        if (stop || !capture.poll())
         {
             if (group > 0) kill(-group, SIGKILL);
             g_subprocess_force_exit(process);
         }
-        else capture.drain(false);
         g_main_context_iteration(context, TRUE);
     }
     g_source_destroy(tick);
@@ -106,7 +105,7 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
     g_object_unref(process);
     if (stop)
         throw std::runtime_error("Cancelled");
-    if (combinedOutput) { capture.drain(true); return {code, {}}; }
+    if (combinedOutput) { capture.finish(); return {code, {}}; }
     std::ifstream in(log, std::ios::binary);
     return {code, {std::istreambuf_iterator<char>(in), {}}};
 }

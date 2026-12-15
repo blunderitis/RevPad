@@ -3,7 +3,8 @@
 #include "ScannerPlatform.h"
 #include <climits>
 #include <cwctype>
-#include <cstdio>
+#include <charconv>
+#include <string_view>
 #include "tinyxml2.h"
 #include <algorithm>
 #include <fstream>
@@ -20,6 +21,7 @@ using namespace ReviewPlatform;
 
 namespace
 {
+constexpr int minimumCloneTokens = 13;
 using Element = const XMLElement*;
 std::string attr(Element e, const char* key)
 {
@@ -57,7 +59,8 @@ std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, con
     static const std::set<std::wstring> ext = {L".c", L".cc", L".cpp", L".cxx", L".h", L".hh", L".hpp", L".hxx", L".inl", L".ipp", L".ixx", L".cppm"};
     auto add = [&](const fs::path& file) {
         auto extension = lower(displayPath(file.extension()));
-        if ((ext.contains(extension) || file.extension() == ".rs" || file.extension() == ".go") && fs::is_regular_file(root / file))
+        std::error_code error;
+        if ((ext.contains(extension) || file.extension() == ".rs" || file.extension() == ".go") && fs::is_regular_file(root / file, error))
             entries.insert(file);
     };
     if (inGit)
@@ -70,9 +73,9 @@ std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, con
                 throw std::runtime_error("Git file listing failed");
             std::istringstream input(result.output);
             std::string        name;
-            while (std::getline(input, name, '\0'))
+            while (!stop && std::getline(input, name, '\0'))
             {
-                auto f = fs::u8path(name);
+                auto f = pathFromUtf8(name);
                 add(f);
                 if (untracked || unborn)
                     edits[f].emplace_back(1, INT_MAX);
@@ -80,28 +83,36 @@ std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, con
         }
         if (!unborn)
         {
-            auto result = git({"diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--unified=0", "HEAD", "--", "."});
+            auto result = git({"diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                               "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "HEAD", "--", "."});
             if (result.code)
                 throw std::runtime_error("Git diff failed");
             std::istringstream input(result.output);
             std::string        line;
             fs::path           f;
-            while (std::getline(input, line))
+            while (!stop && std::getline(input, line))
             {
                 if (line.starts_with("diff --git "))
                     f.clear();
                 else if (f.empty() && line.starts_with("+++ b/"))
                 {
                     line.erase(line.find_last_not_of("\r\t") + 1);
-                    f = fs::u8path(line.substr(6));
+                    f = pathFromUtf8(line.substr(6));
                 }
                 else if (!f.empty() && line.starts_with("@@ "))
                 {
-                    auto plus = line.find(" +");
+                    const auto plus = line.find(" +");
                     if (plus == line.npos)
                         continue;
-                    int first = 0, count = 1;
-                    if (std::sscanf(line.c_str() + plus, " +%d,%d", &first, &count) >= 1)
+                    const auto end = line.data() + line.size();
+                    int first, count = 1;
+                    auto parsed = std::from_chars(line.data() + plus + 2, end, first);
+                    if (parsed.ec != std::errc{} || parsed.ptr == end || first < 0)
+                        continue;
+                    if (*parsed.ptr == ',')
+                        parsed = std::from_chars(parsed.ptr + 1, end, count);
+                    if (parsed.ec == std::errc{} && parsed.ptr != end && *parsed.ptr == ' ' &&
+                        count >= 0 && (count == 0 || count - 1 <= INT_MAX - first))
                         edits[f].emplace_back(first, first + std::max(0, count - 1));
                 }
             }
@@ -110,14 +121,16 @@ std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, con
     else
     {
         static const std::set<std::wstring> excluded = {L".git", L".vs", L".cache", L"bin", L"obj", L"build", L"packages", L"node_modules", L"target", L"vendor", L"third-party"};
-        for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied), end; it != end && !stop; ++it)
+        std::error_code error;
+        for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied), end;
+             it != end && !stop; it.increment(error))
         {
-            if (it->is_directory())
+            if (it->is_directory(error))
             {
                 if (excluded.contains(lower(displayPath(it->path().filename()))) || skipDirectory(it->path()))
                     it.disable_recursion_pending();
             }
-            else
+            else if (!error)
                 add(it->path().lexically_relative(root));
         }
     }
@@ -142,7 +155,7 @@ struct Analysis
                 changed |= a <= end && b >= line;
         return {file, line, end, std::move(name), changed};
     }
-    bool primary(Element e) const { return samePath(fs::u8path(attr(e, "file")).make_preferred(), copy); }
+    bool primary(Element e) const { return samePath(pathFromUtf8(attr(e, "file")).make_preferred(), copy); }
     void diagnostics(const fs::path& path)
     {
         tinyxml2::XMLDocument xml;
@@ -190,14 +203,17 @@ struct Analysis
                 if (t->Attribute("variable"))
                     variables[pos(t)] = t;
             }
-        auto                            lookup = [&](Element e, const char* key) -> Element {auto it=ids.find(attr(e,key));return it==ids.end()?nullptr:it->second; };
+        auto lookup = [&](Element e, const char* key) -> Element {
+            auto it = ids.find(attr(e, key));
+            return it == ids.end() ? nullptr : it->second;
+        };
         std::map<Position, std::string> declarations;
         for (auto v = child(child(dump, "variables"), "var"); v; v = v->NextSiblingElement("var"))
             if (attr(v, "access") == "Argument" || attr(v, "access") == "Local")
                 if (auto name = lookup(v, "nameToken"))
                     declarations[pos(name)] = attr(v, "id");
         static const std::regex routine("^(?:0[xX]0*[01]|0[bB]0*[01]|0*[01])(?:\\.0*)?[uUlLfF]*$");
-        for (auto [id, t] : ids)
+        for (const auto& [id, t] : ids)
         {
             if (stop)
                 return;
@@ -209,8 +225,11 @@ struct Analysis
             auto it = raw.find(pos(t));
             if (it == raw.end() || it->second.empty() || !isdigit(static_cast<unsigned char>(it->second[0])) || std::regex_match(it->second, routine))
                 continue;
-            while ((parent = lookup(parent, "astParent")))
+            // Reject cyclic parent references in a damaged analyzer dump.
+            size_t remaining = ids.size();
+            while (remaining && !stop && (parent = lookup(parent, "astParent")))
             {
+                --remaining;
                 auto kw = attr(lookup(parent, "astOperand1"), "str");
                 if (attr(parent, "str") == "(" && (kw == "if" || kw == "while" || kw == "for"))
                 {
@@ -250,7 +269,7 @@ struct Analysis
                 signature += std::to_string(value.size()) + ":" + value;
                 ++count;
             }
-            if (count < 13)
+            if (count < minimumCloneTokens)
                 continue;
             auto current        = spot(Wide(attr(s, "className")), begin.first, pos(end).first);
             // Retain a fixed-size fingerprint per function across the workspace.

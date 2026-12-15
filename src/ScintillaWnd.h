@@ -92,9 +92,9 @@ struct XmlMatchedTagsPos
 
 struct FindResult
 {
-    sptr_t start;
-    sptr_t end;
-    bool   success;
+    sptr_t start = -1;
+    sptr_t end = -1;
+    bool   success = false;
 };
 
 class LexerData;

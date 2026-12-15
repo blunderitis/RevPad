@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "EditorHistory.h"
+#include "../ext/scintilla/include/ScintillaStructures.h"
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -32,22 +34,13 @@ inline void Trim(std::string& value)
 // Turns "Hello/* there */world" into "Helloworld"
 inline void StripComments(std::string& f)
 {
-    constexpr char   commentBegin[]  = {"/*"};
-    constexpr char   commentEnd[]    = {"*/"};
-    constexpr size_t commentBeginLen = std::size(commentBegin) - 1;
-    constexpr size_t commentEndLen   = std::size(commentEnd) - 1;
-
-    for (size_t commentBeginPos = 0;;)
+    constexpr std::string_view open = "/*", close = "*/";
+    for (size_t pos = 0; (pos = f.find(open, pos)) != f.npos;)
     {
-        commentBeginPos = f.find(commentBegin, commentBeginPos);
-        if (commentBeginPos == std::string::npos)
+        const auto end = f.find(close, pos + open.size());
+        if (end == f.npos)
             break;
-        size_t commentEndPos = f.find(commentEnd,
-                                      commentBeginPos + commentBeginLen);
-        if (commentEndPos == std::string::npos)
-            break;
-        f.erase(f.begin() + commentBeginPos,
-                f.begin() + commentEndPos + commentEndLen);
+        f.erase(pos, end + close.size() - pos);
     }
 }
 
@@ -56,10 +49,9 @@ inline void Normalize(std::string& f, const std::vector<std::string>& functionRe
     // Remove certain chars and replace adjacent whitespace inside the string.
     // Remember to patch up the size to reflect what we remove.
     StripComments(f);
-    auto e = std::remove_if(f.begin(), f.end(), [](auto c) {
+    std::erase_if(f, [](auto c) {
         return c == '\r' || c == '{';
     });
-    f.erase(e, f.end());
     std::replace_if(
         f.begin(), f.end(), [](auto c) {
             return c == '\n' || c == '\t';
@@ -75,36 +67,49 @@ inline void Normalize(std::string& f, const std::vector<std::string>& functionRe
     Trim(f);
 }
 
-inline bool ParseSignature(const std::string& sig, std::string& name, std::string& nameAndArgs)
+// Properties and some languages have names without an argument list.
+inline bool ParseSignature(const std::string& sig, std::string& name, std::string& label)
 {
-    static constexpr char   skip[]  = "\t :,.";
-    static constexpr size_t skipLen = sizeof(skip) - 1;
-
-    // Look for a ( of perhaps void x::f(whatever)
-    if (size_t bracePos = sig.find('('); bracePos != std::string::npos)
-    {
-        size_t wPos = sig.find_last_of(skip, bracePos - 1, skipLen);
-        size_t sPos = (wPos == std::string::npos) ? 0 : wPos + 1;
-
-        // Functions returning pointer or reference will feature these symbols
-        // before the name. Ignore them. This logic is a bit C language based.
-        while (sPos < bracePos && (sig[sPos] == '*' || sig[sPos] == '&' || sig[sPos] == '^'))
-            ++sPos;
-        name.assign(sig, sPos, bracePos - sPos);
-        nameAndArgs.assign(sig, sPos);
-    }
-    else
-    {
-        // Some languages have functions without (), or pseudo-functions like
-        // properties in c#. Deal with those here.
-        size_t wPos = sig.find_last_of(skip, std::string::npos, skipLen);
-        size_t sPos = (wPos == std::string::npos) ? 0 : wPos + 1;
-
-        name.assign(sig, sPos, wPos);
-        nameAndArgs.assign(sig, sPos);
-    }
-    Trim(name);
-    return !name.empty();
+    const auto paren = sig.find('(');
+    const auto prefix = std::string_view(sig).substr(0, paren);
+    const auto end = prefix.find_last_not_of(" \t");
+    if (end == prefix.npos)
+        return false;
+    const auto separator = prefix.find_last_of("\t :,.", end);
+    auto start = separator == prefix.npos ? 0 : separator + 1;
+    while (start <= end && (sig[start] == '*' || sig[start] == '&' || sig[start] == '^'))
+        ++start;
+    if (start > end)
+        return false;
+    name.assign(sig, start, end - start + 1);
+    label.assign(sig, start);
+    return true;
 }
 
+template<class Visit>
+Scintilla::Status ForEach(Scintilla::ScintillaCall& editor, const std::string& pattern,
+                          const std::vector<std::string>& trim, Visit visit)
+{
+    Scintilla::TextToFindFull search{{0, editor.Length()}, pattern.c_str(), {}};
+    const auto flags = Scintilla::FindOption::RegExp | Scintilla::FindOption::Cxx11RegEx;
+    while (search.chrg.cpMin <= search.chrg.cpMax)
+    {
+        if (editor.FindTextFull(flags, &search) < 0)
+            return editor.statusLastCall;
+        auto start = search.chrgText.cpMin;
+        const auto end = search.chrgText.cpMax;
+        while (start < end && std::string_view("\r\n;} \t").find(editor.CharAt(start)) != std::string_view::npos)
+            ++start;
+        auto signature = editor.StringOfRange({start, end});
+        Normalize(signature, trim);
+        std::string name, label;
+        if (ParseSignature(signature, name, label))
+            visit(start, std::move(name), std::move(label));
+
+        if (end >= search.chrg.cpMax)
+            break;
+        search.chrg.cpMin = end == search.chrgText.cpMin ? editor.PositionAfter(end) : end;
+    }
+    return Scintilla::Status::Ok;
+}
 }

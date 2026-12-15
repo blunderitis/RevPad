@@ -26,10 +26,11 @@ int main(int argc, char** argv)
                 throw std::runtime_error("Git fixture setup failed");
         };
         git({"init", "-q"});
+        git({"config", "diff.noprefix", "true"});
         std::ofstream("original.cpp") << "int area(int width,int height) {\n if(width>37) return width*height;\n return width+1;\n}\n";
         git({"add", "original.cpp"});
         git({"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "baseline"});
-        std::ofstream("original.cpp", std::ios::app) << "// unrelated edit\n";
+        std::ofstream("original.cpp", std::ios::app) << "int tracked(int n) { if (n > 79) return n; return 0; }\n";
         fs::permissions("original.cpp", fs::perms::owner_write, fs::perm_options::remove);
         std::ofstream("new copy.cpp") << "int copied(int w,int h) { /* deliberate clone */\n if(w>37)return w*h; return w+1; }\n"
                                          "int different(int w,int h) { if(w>37)return w*w; return w+1; }\n"
@@ -46,7 +47,7 @@ int main(int argc, char** argv)
             }
             if(f.kind==L"Magic number"){++numbers;if(f.first.changed)++changed;}
             if(f.detail.starts_with(L"nullPointer")) nullPointer=true; }, [](auto) {});
-        if (!inGit || summary != L"2 saved files reviewed" || clones != 1 || numbers != 3 || changed != 2 || !nullPointer)
+        if (!inGit || summary != L"2 saved files reviewed" || clones != 1 || numbers != 4 || changed != 3 || !nullPointer)
             throw std::runtime_error("Unexpected workspace findings");
         std::cout << "Passed duplicate, near-match, magic-number, Cppcheck and Git filtering checks\n";
         result = 0;

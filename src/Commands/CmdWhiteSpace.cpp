@@ -16,6 +16,7 @@
 //
 
 #include "stdafx.h"
+#include "Indentation.h"
 #include "CmdWhiteSpace.h"
 #include "IniSettings.h"
 #include "EditorConfigHandler.h"
@@ -61,7 +62,7 @@ CCmdTabSize::CCmdTabSize(void* obj)
 
 void CCmdTabSize::AfterInit()
 {
-    int   ve         = static_cast<int>(CIniSettings::Instance().GetInt64(L"View", L"tabsize", 4));
+    int   ve         = Indentation::configuredWidth(CIniSettings::Instance().GetInt64(L"View", L"tabsize", Indentation::defaultWidth));
     auto& doc        = GetActiveDocument();
     auto  tabSizeSet = CEditorConfigHandler::Instance().HasTabSize(doc.m_path);
     if (!tabSizeSet)
@@ -92,7 +93,7 @@ HRESULT CCmdTabSize::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const P
     else if (IsEqualPropertyKey(key, UI_PKEY_MaxValue))
     {
         DECIMAL decOut;
-        VarDecFromI4(20, &decOut);
+        VarDecFromI4(Indentation::maxWidth, &decOut);
         hr = UIInitPropertyFromDecimal(UI_PKEY_DecimalValue, decOut, pPropVarNewValue);
     }
     // Set the increment
@@ -119,8 +120,13 @@ HRESULT CCmdTabSize::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const P
 
 HRESULT CCmdTabSize::IUICommandHandlerExecute(UI_EXECUTIONVERB /*verb*/, const PROPERTYKEY* /*key*/, const PROPVARIANT* pPropVarValue, IUISimplePropertySet* /*pCommandExecutionProperties*/)
 {
-    Scintilla().SetTabWidth(pPropVarValue->intVal);
-    CIniSettings::Instance().SetInt64(L"View", L"tabsize", pPropVarValue->intVal);
+    DECIMAL decimal{};
+    LONG width;
+    if (!pPropVarValue || FAILED(UIPropertyToDecimal(UI_PKEY_DecimalValue, *pPropVarValue, &decimal)) ||
+        FAILED(VarI4FromDec(&decimal, &width)) || !Indentation::valid(width))
+        return E_INVALIDARG;
+    Scintilla().SetTabWidth(width);
+    CIniSettings::Instance().SetInt64(L"View", L"tabsize", width);
     UpdateStatusBar(false);
     return S_OK;
 }

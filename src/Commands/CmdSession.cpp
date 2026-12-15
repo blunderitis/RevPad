@@ -121,9 +121,9 @@ void CCmdSessionLoad::OnClose()
             for (int undoIdx = 0; undoIdx < static_cast<int>(pos.m_undoData.m_actions.size()); ++undoIdx)
             {
                 auto& action = pos.m_undoData.m_actions[undoIdx];
-                settings.SetInt64(sessionSection(), CStringUtils::Format(L"undoactiontype%d_%d", index, undoIdx).c_str(), action.m_type);
-                settings.SetInt64(sessionSection(), CStringUtils::Format(L"undoactionposition%d_%d", index, undoIdx).c_str(), action.m_position);
-                settings.SetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", index, undoIdx).c_str(), CUnicodeUtils::StdGetUnicode(CStringUtils::base64_encode(action.m_text)).c_str());
+                settings.SetInt64(sessionSection(), CStringUtils::Format(L"undoactiontype%d_%d", index, undoIdx).c_str(), action.type);
+                settings.SetInt64(sessionSection(), CStringUtils::Format(L"undoactionposition%d_%d", index, undoIdx).c_str(), action.position);
+                settings.SetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", index, undoIdx).c_str(), CUnicodeUtils::StdGetUnicode(CStringUtils::base64_encode(action.text)).c_str());
             }
         }
 
@@ -266,7 +266,7 @@ void CCmdSessionLoad::RestoreSavedSession() const
             stringtok(pos.m_lineStateVector, folds, true, L";", false);
         }
         auto numUndoActions = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undonumactions%d", fileNum).c_str(), 0));
-        if (numUndoActions)
+        if (numUndoActions > 0)
         {
             CUndoData undoData;
             undoData.m_currentAction = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undocurrentaction%d", fileNum).c_str(), 0));
@@ -274,14 +274,19 @@ void CCmdSessionLoad::RestoreSavedSession() const
             undoData.m_tentative     = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undotentative%d", fileNum).c_str(), 0));
             for (int undoIdx = 0; undoIdx < numUndoActions; ++undoIdx)
             {
-                CUndoAction action;
-                action.m_type     = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undoactiontype%d_%d", fileNum, undoIdx).c_str(), 0));
-                action.m_position = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undoactionposition%d_%d", fileNum, undoIdx).c_str(), 0));
-                action.m_text     = CStringUtils::base64_decode(CUnicodeUtils::StdGetUTF8(settings.GetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", fileNum, undoIdx).c_str(), L"")));
-                undoData.m_actions.push_back(action);
+                EditorHistory::Action action;
+                action.type = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undoactiontype%d_%d", fileNum, undoIdx).c_str(), -1));
+                action.position = static_cast<Scintilla::Position>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undoactionposition%d_%d", fileNum, undoIdx).c_str(), -1));
+                const auto encoded = settings.GetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", fileNum, undoIdx).c_str(), nullptr);
+                if (!encoded || !EditorHistory::IsTextAction(action.type) || action.position < 0 ||
+                    !decodeUndoText(encoded, action.text))
+                {
+                    undoData = {};
+                    break;
+                }
+                undoData.m_actions.push_back(std::move(action));
             }
-
-            pos.m_undoData = undoData;
+            pos.m_undoData = std::move(undoData);
         }
         if (origPath)
         {
@@ -305,7 +310,8 @@ void CCmdSessionLoad::RestoreSavedSession() const
     if (activeDoc.IsValid())
     {
         int activeTabIndex = GetTabIndexFromDocID(activeDoc);
-        TabActivateAt(activeTabIndex);
+        if (activeTabIndex >= 0)
+            TabActivateAt(activeTabIndex);
     }
 
     for (const auto& path : filesToDelete)

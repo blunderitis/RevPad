@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include "Indentation.h"
 #include "EditorConfigHandler.h"
 #include "UnicodeUtils.h"
 #include "Document.h"
@@ -76,12 +77,15 @@ void CEditorConfigHandler::ApplySettingsForPath(const std::wstring& path, CScint
             else if ((doc.m_tabSpace == TabSpace::Default) && (strcmp(name, "indent_size") == 0))
             {
                 // tab / number
-                pScintilla->Scintilla().SetIndent(strcmp(value, "tab") == 0 ? 0 : atoi(value));
+                if (strcmp(value, "tab") == 0)
+                    pScintilla->Scintilla().SetIndent(0);
+                else if (auto width = Indentation::parseWidth(value))
+                    pScintilla->Scintilla().SetIndent(*width);
             }
             else if ((doc.m_tabSpace == TabSpace::Default) && (strcmp(name, "tab_width") == 0))
             {
-                // number
-                pScintilla->Scintilla().SetTabWidth(atoi(value));
+                if (auto width = Indentation::parseWidth(value))
+                    pScintilla->Scintilla().SetTabWidth(*width);
             }
             else if ((strcmp(name, "charset") == 0) && (!keepEncoding))
             {

@@ -18,6 +18,8 @@
 #include "ScintillaWnd.h"
 
 #include "Document.h"
+#include <map>
+#include <memory>
 
 enum class DocModifiedState
 {
@@ -85,6 +87,7 @@ public:
 
     void              AddDocumentAtEnd(const CDocument& doc, DocID id);
     void              RemoveDocument(DocID id);
+    void              RegisterWaiter(DocID id, const std::wstring& name);
     int               GetCount() const { return static_cast<int>(m_documents.size()); }
     DocID             GetIdForPath(const std::wstring& path) const;
     bool              HasDocumentID(DocID id) const;
@@ -102,6 +105,17 @@ private:
     bool SaveDoc(HWND hWnd, const std::wstring& path, const CDocument& doc) const;
 
 private:
+    // A /wait request belongs to an open tab, not a copy of its contents.
+    struct ReleaseWaiter
+    {
+        void operator()(HANDLE mutex) const noexcept
+        {
+            ReleaseMutex(mutex);
+            CloseHandle(mutex);
+        }
+    };
+    using Waiter = std::unique_ptr<void, ReleaseWaiter>;
+    std::multimap<DocID, Waiter> m_waiters;
     std::map<DocID, CDocument> m_documents;
     CScintillaWnd              m_scratchScintilla;
 

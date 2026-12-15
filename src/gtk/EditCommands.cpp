@@ -1,10 +1,11 @@
 #include "EditCommands.h"
 #include "RevealPosition.h"
 #include "../BraceNavigation.h"
+#include "../Folding.h"
 #include "Language.h"
 #include "Preferences.h"
 #include "../LineComments.h"
-#include "Whitespace.h"
+#include "../Whitespace.h"
 #include "../LineCommands.h"
 #include "../EditorHistory.h"
 #include "Scintilla.h"
@@ -51,25 +52,27 @@ void toggleBlockComment(Scintilla::ScintillaCall& editor, const CommentStyle& co
     editor.EndUndoAction();
 }
 
-void toggleFoldHeader(Scintilla::ScintillaCall& editor, Scintilla::Line line)
+std::string foldLabel(Scintilla::Line count)
 {
-    auto last = editor.LastChild(line, static_cast<Scintilla::FoldLevel>(-1));
-    auto label = "{ " + std::to_string(last - line + 1) + " lines }";
-    editor.ToggleFoldShowText(line, label.c_str());
+    return "{ " + std::to_string(count) + " lines }";
 }
 
 void fold(Scintilla::ScintillaCall& editor, std::string_view command)
 {
     using namespace Scintilla;
-    if (editor.EndStyled() < editor.Length())
-        editor.Colourise(0, -1);
+    if (command == "fold-all")
+        return Folding::toggleLevel(editor, std::nullopt, foldLabel);
+    if (command.starts_with("fold-level-") && command.back() >= '0' && command.back() <= '9')
+        return Folding::toggleLevel(editor, command.back() - '0', foldLabel);
+
+    Folding::ensureStyled(editor);
     if (command == "fold-current")
     {
         auto line = editor.LineFromPosition(editor.CurrentPos());
-        if ((editor.FoldLevel(line) & FoldLevel::HeaderFlag) == FoldLevel::None)
+        if (!LevelIsHeader(editor.FoldLevel(line)))
             line = editor.FoldParent(line);
         if (line >= 0)
-            toggleFoldHeader(editor, line);
+            Folding::toggle(editor, line, foldLabel);
         return;
     }
     if (command == "fold-expand")
@@ -82,27 +85,6 @@ void fold(Scintilla::ScintillaCall& editor, std::string_view command)
         editor.FoldAll(static_cast<FoldAction>(static_cast<int>(FoldAction::Contract) |
                                                static_cast<int>(FoldAction::ContractEveryLevel)));
         return;
-    }
-    bool all = command == "fold-all";
-    auto depth = static_cast<size_t>(command.back() - '0');
-    std::vector<int> ancestors;
-    std::optional<FoldAction> action;
-    for (Line line = 0; line < editor.LineCount(); ++line)
-    {
-        auto info = editor.FoldLevel(line);
-        if ((info & FoldLevel::HeaderFlag) == FoldLevel::None)
-            continue;
-        int level = static_cast<int>(info & FoldLevel::NumberMask);
-        while (!ancestors.empty() && ancestors.back() >= level)
-            ancestors.pop_back();
-        if (all || ancestors.size() == depth)
-        {
-            if (!action)
-                action = editor.FoldExpanded(line) ? FoldAction::Contract : FoldAction::Expand;
-            if (editor.FoldExpanded(line) == (*action == FoldAction::Contract))
-                toggleFoldHeader(editor, line);
-        }
-        ancestors.push_back(level);
     }
 }
 
@@ -120,26 +102,7 @@ void moveBookmark(Scintilla::ScintillaCall& editor, bool previous)
 
 void clickFoldingMargin(Scintilla::ScintillaCall& editor, Scintilla::Line line, int modifiers)
 {
-    using namespace Scintilla;
-    if ((modifiers & (SCMOD_CTRL | SCMOD_SHIFT)) == (SCMOD_CTRL | SCMOD_SHIFT))
-    {
-        fold(editor, "fold-all");
-        return;
-    }
-    if (editor.EndStyled() < editor.Length()) editor.Colourise(0, -1);
-    auto level = editor.FoldLevel(line);
-    if ((level & FoldLevel::HeaderFlag) == FoldLevel::None) return;
-    if (modifiers & SCMOD_SHIFT)
-        editor.ExpandChildren(line, level);
-    else if (modifiers & SCMOD_CTRL)
-    {
-        auto last = editor.LastChild(line, static_cast<FoldLevel>(-1));
-        for (; line <= last; ++line)
-            if ((editor.FoldLevel(line) & FoldLevel::HeaderFlag) != FoldLevel::None && editor.FoldExpanded(line))
-                toggleFoldHeader(editor, line);
-    }
-    else
-        toggleFoldHeader(editor, line);
+    Folding::click(editor, line, (modifiers & SCMOD_CTRL) != 0, (modifiers & SCMOD_SHIFT) != 0, foldLabel);
 }
 
 void applyFoldingMargin(Scintilla::ScintillaCall& editor)
@@ -264,8 +227,9 @@ void editCommand(Scintilla::ScintillaCall& editor, std::string_view command, con
         }
     }
     else if (command == "line-ends") LineCommands::editAtLineEnds(editor);
-    else if (command == "trim" || command == "tabs-to-spaces" || command == "spaces-to-tabs")
-        editWhitespace(editor, command);
+    else if (command == "trim") editWhitespace(editor, WhitespaceEdit::Trim);
+    else if (command == "tabs-to-spaces") editWhitespace(editor, WhitespaceEdit::TabsToSpaces);
+    else if (command == "spaces-to-tabs") editWhitespace(editor, WhitespaceEdit::SpacesToTabs);
     else if (command == "remove-empty") LineCommands::removeEmptyLines(editor);
     else if (command == "zoom-reset") editor.SetZoom(0);
     else if (command == "wrap") editor.SetWrapMode(editor.WrapMode() == Scintilla::Wrap::None ? Scintilla::Wrap::Word : Scintilla::Wrap::None);

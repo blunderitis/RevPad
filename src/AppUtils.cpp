@@ -15,6 +15,10 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include <cerrno>
+#include <cwchar>
+#include <cwctype>
+#include <limits>
 #include "AppUtils.h"
 #include "RevPad.h"
 #include "StringUtils.h"
@@ -332,10 +336,12 @@ bool CAppUtils::HasSameMajorVersion( const std::wstring& path )
 {
     std::wstring sVer = CPathUtils::GetVersionFromFile(path);
     // cut off the build version
-    sVer = sVer.substr(0, sVer.find_last_of('.'));
+    if (auto dot = sVer.rfind(L'.'); dot != sVer.npos)
+        sVer.resize(dot);
     // RevPad 1.0 uses the BowPad 2.9.6 language resources.
     std::wstring appVersion = TEXT(STRPRODUCTVER);
-    appVersion.resize(appVersion.find_last_of('.'));
+    if (auto dot = appVersion.rfind(L'.'); dot != appVersion.npos)
+        appVersion.resize(dot);
     if (sVer == appVersion || sVer == L"2.9.6")
     {
         // ensure the bitness matches as well
@@ -575,51 +581,37 @@ HRESULT CAppUtils::CreateImage(LPCWSTR resName, IUIImagePtr& pOutImg, int width/
     return hr;
 }
 
-bool CAppUtils::TryParse(const wchar_t* s, int& result, bool emptyOk, int def, int base)
+namespace
 {
-    // At the time of writing _wtoi doesn't appear to set errno at all,
-    // despite what the documentation suggests.
-    // Using std::stoi isn't ideal as exceptions aren't really wanted here,
-    // and they cloud the output window in VS with often unwanted exception
-    // info for exceptions that are handled so aren't of interest.
-    // However, for the uses intended so far exceptions shouldn't be thrown
-    // so hopefully this will not be a problem.
-    if (!*s)
-    {
-        // Don't even try to convert empty strings.
-        // Success or failure is determined by the caller.
-        result = def;
+template<class Number>
+bool parseNumber(const wchar_t* text, Number& result, bool emptyOk, Number fallback, int base)
+{
+    result = fallback;
+    if (!text || !*text)
         return emptyOk;
-    }
-    try
-    {
-        result  = std::stoi(s, nullptr, base);
-    }
-    catch (const std::invalid_argument& /*ex*/)
-    {
-        result = def;
+    wchar_t* end = nullptr;
+    errno = 0;
+    const auto value = std::wcstoll(text, &end, base);
+    if (end == text || errno == ERANGE || value < (std::numeric_limits<Number>::min)() ||
+        value > (std::numeric_limits<Number>::max)())
         return false;
-    }
+    while (std::iswspace(*end))
+        ++end;
+    if (*end)
+        return false;
+    result = static_cast<Number>(value);
     return true;
 }
+}
 
-bool CAppUtils::TryParse(const wchar_t* s, unsigned long & result, bool emptyOk, unsigned long def, int base)
+bool CAppUtils::TryParse(const wchar_t* s, int& result, bool emptyOk, int def, int base)
 {
-    if (!*s)
-    {
-        result = def;
-        return emptyOk;
-    }
-    try
-    {
-        result = std::stoi(s, nullptr, base);
-    }
-    catch (const std::invalid_argument& /*ex*/)
-    {
-        result = def;
-        return false;
-    }
-    return true;
+    return parseNumber(s, result, emptyOk, def, base);
+}
+
+bool CAppUtils::TryParse(const wchar_t* s, unsigned long& result, bool emptyOk, unsigned long def, int base)
+{
+    return parseNumber(s, result, emptyOk, def, base);
 }
 
 const char* CAppUtils::GetResourceData(const wchar_t * resName, int id, DWORD& resLen)

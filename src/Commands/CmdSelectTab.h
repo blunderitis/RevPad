@@ -33,6 +33,8 @@ protected:
     LRESULT CALLBACK DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam) override;
 
 private:
+    size_t FirstVisibleItem(long height, long margin, long spacing) const;
+    int                                         m_themeCallbackId = 0;
     HWND                                        m_hParent;
     std::deque<std::tuple<std::wstring, DocID>> m_tabList;
     long                                        m_textHeight;

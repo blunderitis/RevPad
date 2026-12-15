@@ -2,6 +2,7 @@
 
 #include <gtk/gtk.h>
 #include "../EditorHistory.h"
+#include "../SnippetFields.h"
 #include <vector>
 #include "Language.h"
 #include <map>
@@ -22,13 +23,12 @@ public:
     bool key(guint key, GdkModifierType modifiers);
 
 private:
-    struct Field { int id; Scintilla::Position start, end; };
     Scintilla::ScintillaCall& editor;
     std::string_view language;
     std::vector<std::string> words;
     std::vector<Snippet> snippets;
     std::map<std::string, std::string, std::less<>> offeredSnippets;
-    std::vector<Field> fields;
+    std::vector<SnippetField> fields;
     std::vector<int> order;
     int current = 0;
     void selectField();

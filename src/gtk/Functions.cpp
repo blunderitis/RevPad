@@ -3,7 +3,6 @@
 #include "RevealPosition.h"
 #include "../EditorHistory.h"
 #include "../FunctionSignature.h"
-#include "ScintillaStructures.h"
 
 namespace
 {
@@ -11,27 +10,12 @@ void populate(GtkListStore* store, Scintilla::ScintillaCall& editor, const Funct
 {
     struct Found { std::string name, label; Scintilla::Position position; };
     std::vector<Found> functions;
-    Scintilla::TextToFindFull search{{0, editor.Length()}, definition.pattern.c_str(), {}};
-    auto flags = Scintilla::FindOption::RegExp | Scintilla::FindOption::Cxx11RegEx;
-    while (search.chrg.cpMin <= search.chrg.cpMax)
-    {
-        if (editor.FindTextFull(flags, &search) < 0)
-        {
-            if (editor.statusLastCall == Scintilla::Status::RegEx)
-                g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid function regular expression.");
-            break;
-        }
-        auto start = search.chrgText.cpMin;
-        const auto end = search.chrgText.cpMax;
-        while (start < end && std::string_view("\r\n;} \t").find(editor.CharAt(start)) != std::string_view::npos) ++start;
-        auto signature = editor.StringOfRange({start, end});
-        FunctionSignature::Normalize(signature, definition.trim);
-        Found found{{}, {}, start};
-        if (FunctionSignature::ParseSignature(signature, found.name, found.label))
-            functions.push_back(std::move(found));
-        if (end == search.chrg.cpMax) break;
-        search.chrg.cpMin = editor.PositionAfter(end);
-    }
+    auto status = FunctionSignature::ForEach(editor, definition.pattern, definition.trim,
+        [&](auto position, std::string name, std::string label) {
+            functions.push_back({std::move(name), std::move(label), position});
+        });
+    if (status == Scintilla::Status::RegEx)
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid function regular expression.");
     std::stable_sort(functions.begin(), functions.end(), [](const Found& a, const Found& b) {
         auto sortName = [](const std::string& name) { return name.c_str() + (name.front() == '~'); };
         return g_ascii_strcasecmp(sortName(a.name), sortName(b.name)) < 0;

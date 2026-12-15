@@ -65,7 +65,7 @@ static void RegisterWin11ContextMenu(bool doRegister)
     bool isWin11OrLater = versions.size() > 3 && versions[2] >= 22000;
     if (isWin11OrLater)
     {
-        auto thread = std::thread([&]() {
+        auto thread = std::thread([doRegister] {
             try
             {
                 auto                extPath  = CPathUtils::GetModuleDir(nullptr);
@@ -398,12 +398,6 @@ static void ParseCommandLine(CCmdLineParser& parser, CMainWindow* mainWindow)
             mainWindow->SetFileOpenMRU(false);
             firstInstance = false;
         }
-        if (parser.HasKey(L"tabmove") && parser.HasKey(L"savepath"))
-        {
-            std::wstring title = parser.HasVal(L"title") ? parser.GetVal(L"title") : L"";
-            mainWindow->SetTabMove(parser.GetVal(L"path"), parser.GetVal(L"savepath"), !!parser.HasKey(L"modified"), static_cast<long>(line), title, parser.GetVal(L"posinfopath"));
-            mainWindow->SetFileOpenMRU(false);
-        }
     }
     else
     {
@@ -554,22 +548,33 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
                 newCommandLine.erase(pos, 5);
         }
 
-        UUID uuid;
-        UuidCreate(&uuid);
-        wchar_t* wszUuid = nullptr;
-        UuidToString(&uuid, reinterpret_cast<RPC_WSTR*>(&wszUuid));
-        std::wstring sUuid = wszUuid;
-        RpcStringFree(reinterpret_cast<RPC_WSTR*>(&wszUuid));
-        std::wstring sMutex = L"BowPad_" + sUuid;
+        GUID id{};
+        if (FAILED(CoCreateGuid(&id)))
+            return 1;
+        wchar_t guid[39]{}; // Braces, 36 GUID characters and terminator.
+        if (!StringFromGUID2(id, guid, _countof(guid)))
+            return 1;
+        const std::wstring sMutex = std::wstring(L"BowPad_") + guid;
+        CAutoGeneralHandle hMutex = CreateMutex(nullptr, FALSE, sMutex.c_str());
+        if (!hMutex)
+            return 1;
+        auto waitForClose = [&](HANDLE process) {
+            HANDLE handles[] = {hMutex, process};
+            const DWORD result = WaitForMultipleObjects(process ? _countof(handles) : 1, handles, FALSE, INFINITE);
+            if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0)
+                ReleaseMutex(hMutex);
+            return result == WAIT_FAILED ? 1 : 0;
+        };
         newCommandLine += (L" /waitMutex:" + sMutex);
         std::wstring modPath = CPathUtils::GetModulePath();
         newCommandLine       = L"\"" + modPath + L"\" " + newCommandLine;
 
         if (!bAlreadyRunning)
         {
-            // here we start a new BP instance that does the real work
-            auto hMutex = CreateMutex(nullptr, false, sMutex.c_str());
-            OnOutOfScope(CloseHandle(hMutex));
+            // Create the event before launching so even a fast startup cannot lose the signal.
+            CAutoGeneralHandle ready = CreateEvent(nullptr, TRUE, FALSE, (sMutex + L"_").c_str());
+            if (!ready)
+                return 1;
             // close this apps single-instance mutex since this process is used only for waiting
             CloseHandle(hAppMutex);
             hAppMutex = nullptr;
@@ -581,41 +586,27 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
             {
                 OnOutOfScope(CloseHandle(processInfo.hThread);
                              CloseHandle(processInfo.hProcess););
-                // wait for the new BP instance to start up
-                if (WaitForInputIdle(processInfo.hProcess, 10000) == 0)
-                {
-                    // wait for the document to be opened
-                    auto evt = CreateEvent(nullptr, TRUE, FALSE, (sMutex + L"_").c_str());
-                    OnOutOfScope(CloseHandle(evt));
-                    if (WaitForSingleObject(evt, 10000) == WAIT_OBJECT_0)
-                    {
-                        // now wait until the tab is closed again or the process exits
-                        HANDLE handles[2] = {hMutex, processInfo.hProcess};
-                        WaitForMultipleObjects(2, handles, FALSE, INFINITE);
-                        return 0;
-                    }
-                }
+                HANDLE handles[] = {ready, processInfo.hProcess};
+                constexpr DWORD startupTimeoutMs = 20000;
+                if (WaitForMultipleObjects(_countof(handles), handles, FALSE, startupTimeoutMs) != WAIT_OBJECT_0)
+                    return 1;
+                return waitForClose(processInfo.hProcess);
             }
+            return 1;
         }
         else
         {
             HWND hBowPadWnd = FindAndWaitForBowPad();
             if (hBowPadWnd)
             {
-                auto hMutex = CreateMutex(nullptr, false, sMutex.c_str());
-                OnOutOfScope(CloseHandle(hMutex));
                 // there's already a BP process running: tell it to open the file
                 // and then we use this process to just wait for the file to be
                 // closed
                 ForwardToOtherInstance(hBowPadWnd, newCommandLine.c_str(), *parser);
                 DWORD pid = 0;
                 GetWindowThreadProcessId(hBowPadWnd, &pid);
-                auto hProcess = OpenProcess(SYNCHRONIZE, false, pid);
-                OnOutOfScope(CloseHandle(hProcess));
-                // now wait until the tab is closed again or the process exits
-                HANDLE handles[2] = {hMutex, hProcess};
-                WaitForMultipleObjects(2, handles, FALSE, INFINITE);
-                return 0;
+                CAutoGeneralHandle process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                return waitForClose(process);
             }
         }
     }

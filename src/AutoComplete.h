@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #pragma once
+#include "SnippetFields.h"
 #include "BaseDialog.h"
 #include "StringUtils.h"
 #include "DlgResizer.h"
@@ -53,6 +54,7 @@ public:
 
 private:
     void                 HandleAutoComplete(const SCNotification* scn);
+    void                 SelectSnippetField();
     void                 ExitSnippetMode();
     void                 MarkSnippetPositions(bool clearOnly);
     void                 PrepareWordList(std::map<std::string, AutoCompleteType>& wordList) const;
@@ -71,7 +73,8 @@ private:
     std::recursive_mutex                                                    m_mutex;
     bool                                                                    m_insertingSnippet;
     std::string                                                             m_stringToSelect;
-    std::map<int, std::vector<Sci_Position>>                                m_snippetPositions;
+    std::vector<SnippetField>                                               m_snippetPositions;
+    std::vector<int>                                                        m_snippetOrder;
     int                                                                     m_currentSnippetPos;
 };
 

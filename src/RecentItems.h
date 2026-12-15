@@ -8,8 +8,8 @@ template<class String>
 struct RecentItem
 {
     String path;
-    bool pinned;
-    bool folder;
+    bool pinned = false;
+    bool folder = false;
 };
 
 // Input is newest first. Keep recency order within each group and pin rank.

@@ -11,7 +11,6 @@
 namespace
 {
 constexpr int added = 0, changed = 1, removed = 2, indicator = 8;
-constexpr size_t maxBytes = 8 * 1024 * 1024;
 
 // A staged addition has an empty baseline. An untracked file has none.
 std::optional<std::string> baselineId(const std::string& path, GCancellable* cancel)
@@ -27,7 +26,7 @@ std::optional<std::string> baselineId(const std::string& path, GCancellable* can
     {
         const char* staged[] = {"git", "--literal-pathspecs", "diff", "--cached", "--no-renames",
             "--diff-filter=A", "--name-only", "-z", "--", filename, nullptr};
-        auto paths = gitOutput(directory, staged, cancel, maxBytes);
+        auto paths = gitOutput(directory, staged, cancel, GitOverlayMaxBytes);
         if (paths && !paths->empty()) id.emplace();
     }
     g_free(directory);
@@ -40,7 +39,7 @@ std::shared_ptr<const std::string> baselineFor(const std::string& path, const st
     if (id.empty()) return std::make_shared<const std::string>();
     gchar* directory = g_path_get_dirname(path.c_str());
     const char* blob[] = {"git", "cat-file", "blob", id.c_str(), nullptr};
-    auto data = gitOutput(directory, blob, cancel, maxBytes);
+    auto data = gitOutput(directory, blob, cancel, GitOverlayMaxBytes);
     g_free(directory);
     Encoding encoding;
     auto* file = g_file_new_for_path(path.c_str());
@@ -164,7 +163,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
     {
         timer = 0;
         auto length = editor.Length();
-        if (path.empty() || length > static_cast<Scintilla::Position>(maxBytes))
+        if (path.empty() || !fitsGitOverlay(length, editor.LineCount()))
         {
             overlay = {};
             paint();
@@ -239,7 +238,7 @@ void GitChanges::refresh(bool reloadBaseline)
 void GitChanges::pollBaseline()
 {
     if (state->visible && !state->path.empty() && !state->cancel && !state->timer &&
-        state->editor.Length() <= static_cast<Scintilla::Position>(maxBytes))
+        fitsGitOverlay(state->editor.Length(), state->editor.LineCount()))
         state->start(true);
 }
 
@@ -250,18 +249,7 @@ void GitChanges::navigate(bool previous)
         return;
     auto& editor = state->editor;
     auto line = editor.LineFromPosition(editor.CurrentPos());
-    const auto& hunks = state->overlay.hunks;
-    int target = -1;
-    if (previous)
-    {
-        for (auto it = hunks.rbegin(); it != hunks.rend(); ++it)
-            if (it->line < line) { target = it->line; break; }
-    }
-    else
-    {
-        for (const auto& hunk : hunks)
-            if (hunk.line > line) { target = hunk.line; break; }
-    }
+    const int target = state->overlay.adjacentLine(line, !previous);
     if (target < 0) return;
     revealPosition(editor, editor.PositionFromLine(target));
     if (target != previousPreview) showDeletion(target);

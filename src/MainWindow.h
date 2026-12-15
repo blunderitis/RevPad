@@ -18,6 +18,8 @@
 #include "BaseWindow.h"
 #include "RichStatusBar.h"
 #include "TabBar.h"
+#include "SmartHandle.h"
+#include <map>
 #include "GitOverlay.h"
 #include "DeletedCodePreview.h"
 #include "DraftFile.h"
@@ -100,8 +102,6 @@ public:
     void         SetFileOpenMRU(bool bUseMRU) { m_bPathsToOpenMRU = bUseMRU; }
     void         SetElevatedSave(const std::wstring& path, const std::wstring& savePath, long line);
     void         ElevatedSave(const std::wstring& path, const std::wstring& savePath, long line);
-    void         TabMove(const std::wstring& path, const std::wstring& savePath, bool bMod, long line, const std::wstring& title, const std::wstring& posInfoPath);
-    void         SetTabMove(const std::wstring& path, const std::wstring& savePath, bool bMod, long line, const std::wstring& title, const std::wstring& posInfoPath);
     void         SetInsertionIndex(int index) { m_insertionIndex = index; }
     std::wstring GetNewTabName();
     void         ShowFileTree(bool bShow);
@@ -172,6 +172,8 @@ private:
     void                             OpenWorkspaceFolder(const std::wstring& path);
     void                             HandleDropFiles(HDROP hDrop, bool externalDrop = false);
     void                             HandleTabDroppedOutside(int tab, POINT pt);
+    void                             SendTabToWindow(DocID id, HWND target);
+    void                             AcceptTabWindow(HWND target);
     void                             HandleTabChange(const NMHDR& tbHdr);
     void                             HandleTabChanging(const NMHDR& tbHdr);
     void                             HandleTabDelete(const TBHDR& tbHdr);
@@ -262,11 +264,13 @@ private:
     bool                                           m_bPathsToOpenMRU;
     std::wstring                                   m_elevatePath;
     std::wstring                                   m_elevateSavePath;
-    std::wstring                                   m_tabMovePath;
-    std::wstring                                   m_tabMoveSavePath;
-    std::wstring                                   m_tabMoveTitle;
-    std::wstring                                   m_tabMovePosInfoPath;
-    bool                                           m_tabMoveMod;
+    struct PendingTabMove
+    {
+        DocID id;
+        Document document = nullptr;
+        CAutoGeneralHandle process;
+    };
+    std::map<DWORD, PendingTabMove>                 m_pendingTabMoves;
     bool                                           m_bIgnoreFileChanges;
     long                                           m_initLine;
     int                                            m_insertionIndex;

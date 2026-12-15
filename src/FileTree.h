@@ -19,14 +19,17 @@
 #include "GitStatus.h"
 #include "PathWatcher.h"
 #include "ICommand.h"
+#include <atomic>
 #include <functional>
+#include <list>
+#include <memory>
+#include <thread>
 
 using ItemHandler = std::function<bool(HTREEITEM)>;
 
 class FileTreeItem
 {
 public:
-    FileTreeItem() {}
     std::wstring path;
     std::wstring displayPath;
     bool         isDir = false;
@@ -38,8 +41,6 @@ public:
 class FileTreeData
 {
 public:
-    FileTreeData() {}
-
     std::wstring                               refreshPath;
     HTREEITEM                                  refreshRoot = nullptr;
     std::vector<std::unique_ptr<FileTreeItem>> data;
@@ -88,7 +89,9 @@ protected:
 
     HTREEITEM   RecurseTree(HTREEITEM hItem, ItemHandler handler);
     HTREEITEM   GetItemForPath(const std::wstring& expandpath);
-    void        RefreshThread(HTREEITEM refreshRoot, const std::wstring& refreshPath, bool expanding);
+    void        FinishListings();
+    void        ApplyListing(std::unique_ptr<FileTreeData> data, bool expanding);
+    void        DiscardListings(HTREEITEM root, const std::wstring& path);
     void        MarkActiveDocument(bool ensureVisible, bool followDocument);
     void        SetActiveItem(HTREEITEM hItem);
     static bool PathIsChild(const std::wstring& parent, const std::wstring& child);
@@ -97,7 +100,7 @@ protected:
 
     void TabNotify(TBHDR* ptbhdr) override;
 
-    void OnClose() override;
+    void CancelListings();
 
 private:
     std::vector<std::wstring> ChangedFilePaths() const;
@@ -109,12 +112,18 @@ private:
     bool                               m_trackDocuments = false;
     std::wstring                       m_path;
     int                                m_nBlockRefresh;
-    std::atomic_bool                   m_threadsRunning;
-    std::atomic_bool                   m_bStop;
     bool                               m_bRootBusy;
     HTREEITEM                          m_activeItem;
     bool                               m_bBlockExpansion;
-    std::map<HTREEITEM, FileTreeData*> m_data;
+    struct Listing
+    {
+        std::unique_ptr<FileTreeData> result;
+        bool expanding = false;
+        std::atomic_bool ready = false;
+        std::jthread worker; // Joined before the result and completion flag are destroyed.
+    };
+    std::list<Listing> m_listings;
+    std::map<HTREEITEM, std::unique_ptr<FileTreeData>> m_data;
     CPathWatcher                       m_pathWatcher;
     HFONT                              m_hFont;
 };

@@ -33,8 +33,7 @@
 #include "../ext/tinyexpr/tinyexpr.h"
 
 #include <chrono>
-
-constexpr int fullSnippetPosId = 9999;
+#include <algorithm>
 
 static HICON  LoadIconEx(HINSTANCE hInstance, LPCWSTR lpIconName, int iconWidth, int iconHeight)
 {
@@ -324,7 +323,7 @@ void CAutoComplete::HandleScintillaEvents(const SCNotification* scn)
                             OnOutOfScope(m_main->m_bBlockAutoIndent = false);
                             auto pos           = m_editor->Scintilla().CurrentPos();
                             auto startIndent   = m_editor->Scintilla().LineIndentation(m_editor->GetCurrentLineNumber());
-                            auto tabWidth      = m_editor->Scintilla().TabWidth();
+                            auto tabWidth      = (std::max)(1, m_editor->Scintilla().TabWidth());
                             auto indentToStart = [&]() {
                                 auto tabCount = startIndent / tabWidth;
                                 for (int i = 0; i < tabCount; ++i)
@@ -343,21 +342,21 @@ void CAutoComplete::HandleScintillaEvents(const SCNotification* scn)
                             char   last2C     = 0;
                             int    hotSpotNum = -1;
                             ExitSnippetMode();
-                            m_snippetPositions[fullSnippetPosId].push_back(m_editor->Scintilla().CurrentPos());
+                            std::vector<SnippetField> fields;
                             bool lastWasNewLine = false;
                             for (const auto& c : sSnippet)
                             {
                                 if (c == '^' && lastC != '\\')
                                 {
-                                    cursorPos = m_editor->Scintilla().CurrentPos();
-                                    if (hotSpotNum >= 0)
-                                        m_snippetPositions[hotSpotNum].push_back(cursorPos);
+                                    const auto end = m_editor->Scintilla().CurrentPos();
+                                    if (hotSpotNum >= 0 && end >= cursorPos)
+                                        fields.push_back({hotSpotNum, cursorPos, end});
+                                    cursorPos = end;
                                     hotSpotNum = -1;
                                 }
-                                else if (lastC == '^' && last2C != '\\' && isdigit(c) && hotSpotNum < 0)
+                                else if (lastC == '^' && last2C != '\\' && c >= '0' && c <= '9' && hotSpotNum < 0)
                                 {
                                     hotSpotNum = c - '0';
-                                    m_snippetPositions[c - '0'].push_back(cursorPos);
                                 }
                                 else
                                 {
@@ -400,40 +399,10 @@ void CAutoComplete::HandleScintillaEvents(const SCNotification* scn)
                                 last2C = lastC;
                                 lastC  = c;
                             }
-                            m_snippetPositions[fullSnippetPosId].push_back(m_editor->Scintilla().CurrentPos());
-                            if (!m_snippetPositions.contains(0))
-                            {
-                                auto pos0 = m_editor->Scintilla().CurrentPos();
-                                m_snippetPositions[0].push_back(pos0);
-                                m_snippetPositions[0].push_back(pos0);
-                            }
-                            if (m_snippetPositions.size() > 2)
-                            {
-                                const auto& posVec = m_snippetPositions[1];
-                                bool        first  = true;
-                                for (auto it = posVec.cbegin(); it != posVec.cend(); ++it)
-                                {
-                                    auto a = *it;
-                                    ++it;
-                                    auto b = *it;
-                                    if (first)
-                                    {
-                                        m_editor->Scintilla().SetSelection(a, b);
-                                        first = false;
-                                    }
-                                    else
-                                    {
-                                        m_editor->Scintilla().AddSelection(a, b);
-                                    }
-                                }
-                                m_currentSnippetPos = 1;
-                            }
-                            else if (m_snippetPositions.size() == 2)
-                            {
-                                if (m_snippetPositions.contains(0))
-                                    m_editor->Scintilla().SetSelection(*m_snippetPositions[0].cbegin(), *m_snippetPositions[0].cbegin());
-                                ExitSnippetMode();
-                            }
+                            m_snippetPositions = std::move(fields);
+                            m_snippetOrder = snippetOrder(m_snippetPositions, m_editor->Scintilla().CurrentPos());
+                            m_currentSnippetPos = 0;
+                            SelectSnippetField();
                             m_editor->Scintilla().EndUndoAction();
                             MarkSnippetPositions(false);
                         }
@@ -473,48 +442,11 @@ void CAutoComplete::HandleScintillaEvents(const SCNotification* scn)
                     }
                     else
                     {
-                        Sci_Position lastRootPos               = -1;
-                        bool         rootPositionsAreDifferent = false;
-                        for (auto& [id, snippetPositions] : m_snippetPositions)
-                        {
-                            bool         odd                   = true;
-                            Sci_Position lastPos               = -1;
-                            bool         positionsAreDifferent = false;
-                            for (auto& pos : snippetPositions)
-                            {
-                                if (pos < 0)
-                                    continue;
-                                if (scn->modificationType & SC_MOD_INSERTTEXT)
-                                {
-                                    if (odd)
-                                    {
-                                        if (pos > scn->position)
-                                            pos += scn->length;
-                                    }
-                                    else
-                                    {
-                                        if (pos >= scn->position)
-                                            pos += scn->length;
-                                    }
-                                }
-                                else if (scn->modificationType & SC_MOD_DELETETEXT)
-                                {
-                                    if (pos > scn->position)
-                                        pos -= scn->length;
-                                }
-                                odd = !odd;
-                                if (lastPos >= 0 && lastPos != pos)
-                                    positionsAreDifferent = true;
-                                lastPos = pos;
-                            }
-                            if (positionsAreDifferent || (lastRootPos >= 0 && lastRootPos != lastPos))
-                                rootPositionsAreDifferent = true;
-                            lastRootPos = lastPos;
-                        }
-                        if (rootPositionsAreDifferent)
-                            MarkSnippetPositions(false);
-                        else
-                            ExitSnippetMode();
+                        const bool insertion = (scn->modificationType & SC_MOD_INSERTTEXT) != 0;
+                        const int active = m_snippetOrder[m_currentSnippetPos];
+                        for (auto& field : m_snippetPositions)
+                            field.adjust(scn->position, scn->length, insertion, field.id == active);
+                        MarkSnippetPositions(false);
                     }
                 }
             }
@@ -531,51 +463,15 @@ bool CAutoComplete::HandleChar(WPARAM wParam, LPARAM /*lParam*/)
         return true;
     if (wParam == VK_TAB || wParam == VK_RETURN)
     {
-        auto lastSnippetPos = m_currentSnippetPos;
-        if (GetKeyState(VK_SHIFT) & 0x8000)
-            --m_currentSnippetPos;
-        else
-            ++m_currentSnippetPos;
-        if (m_currentSnippetPos <= 0)
-        {
-            m_currentSnippetPos = static_cast<int>(m_snippetPositions.size() - 1);
-        }
-        if (m_currentSnippetPos >= static_cast<int>(m_snippetPositions.size() - 1))
-        {
-            if (wParam == VK_TAB && lastSnippetPos != 1)
-                m_currentSnippetPos = 1;
-            else
-            {
-                if (m_snippetPositions.contains(0))
-                {
-                    if (*m_snippetPositions[0].cbegin() >= 0)
-                        m_editor->Scintilla().SetSelection(*m_snippetPositions[0].cbegin(), *m_snippetPositions[0].cbegin());
-                }
-                ExitSnippetMode();
-                return false;
-            }
-        }
-        if (m_currentSnippetPos < static_cast<int>(m_snippetPositions.size()))
-        {
-            const auto& posVec = m_snippetPositions[m_currentSnippetPos];
-            bool        first  = true;
-            for (auto it = posVec.cbegin(); it != posVec.cend(); ++it)
-            {
-                auto a = *it;
-                ++it;
-                auto b = *it;
-                if (first)
-                {
-                    m_editor->Scintilla().SetSelection(a, b);
-                    first = false;
-                }
-                else
-                {
-                    m_editor->Scintilla().AddSelection(a, b);
-                }
-            }
-            return false;
-        }
+        const auto last = static_cast<int>(m_snippetOrder.size()) - 1;
+        const bool backwards = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        m_currentSnippetPos += backwards ? -1 : 1;
+        if (m_currentSnippetPos < 0)
+            m_currentSnippetPos = last;
+        else if (m_currentSnippetPos == last && wParam == VK_TAB && last > 1)
+            m_currentSnippetPos = 0;
+        SelectSnippetField();
+        return false;
     }
     if (wParam == VK_ESCAPE)
     {
@@ -620,24 +516,9 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
     // the snippet editing mode
     if (m_currentSnippetPos >= 0 && !m_snippetPositions.empty())
     {
-        bool isInside = false;
-        for (auto& [id, snippetPositions] : m_snippetPositions)
-        {
-            bool         odd     = true;
-            Sci_Position lastPos = -1;
-            for (auto& sPos : snippetPositions)
-            {
-                if (sPos < 0)
-                    continue;
-                if (id != 0 && id != fullSnippetPosId && !odd)
-                {
-                    if (pos >= lastPos && pos <= sPos)
-                        isInside = true;
-                }
-                odd     = !odd;
-                lastPos = sPos;
-            }
-        }
+        const bool isInside = std::ranges::any_of(m_snippetPositions, [pos](const auto& field) {
+            return field.id != 0 && field.contains(pos);
+        });
         if (!isInside)
             ExitSnippetMode();
         else
@@ -914,10 +795,29 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
     }
 }
 
+void CAutoComplete::SelectSnippetField()
+{
+    const int active = m_snippetOrder[m_currentSnippetPos];
+    bool first = true;
+    for (const auto& field : m_snippetPositions)
+    {
+        if (field.id != active)
+            continue;
+        if (first)
+            m_editor->Scintilla().SetSelection(field.start, field.end);
+        else
+            m_editor->Scintilla().AddSelection(field.start, field.end);
+        first = false;
+    }
+    if (!active)
+        ExitSnippetMode();
+}
+
 void CAutoComplete::ExitSnippetMode()
 {
     MarkSnippetPositions(true);
     m_snippetPositions.clear();
+    m_snippetOrder.clear();
     m_currentSnippetPos = -1;
     m_editor->MarkSelectedWord(true, false);
 }
@@ -928,39 +828,12 @@ void CAutoComplete::MarkSnippetPositions(bool clearOnly)
         return;
     m_editor->Scintilla().SetIndicatorCurrent(INDIC_SNIPPETPOS);
 
-    Sci_Position firstPos = static_cast<Sci_Position>(INT64_MAX);
-    Sci_Position lastPos  = 0;
-
-    for (const auto& [id, vec] : m_snippetPositions)
-    {
-        for (const auto& pos : vec)
-        {
-            if (pos < 0)
-                continue;
-            firstPos = min(pos, firstPos);
-            lastPos  = max(pos, lastPos);
-        }
-    }
-    auto docLen        = m_editor->Scintilla().Length();
-    auto startClearPos = max(0, firstPos - 100);
-    auto endClearPos   = min(lastPos - firstPos + 200, docLen - startClearPos);
-    m_editor->Scintilla().IndicatorClearRange(startClearPos, endClearPos);
-    if (clearOnly)
-        return;
-    for (const auto& [id, vec] : m_snippetPositions)
-    {
-        if (id == fullSnippetPosId)
-            continue;
-        if (id == 0)
-            continue;
-        for (auto it = vec.cbegin(); it != vec.cend(); ++it)
-        {
-            auto a = *it;
-            ++it;
-            auto b = *it;
-            m_editor->Scintilla().IndicatorFillRange(a, b - a);
-        }
-    }
+    const auto length = m_editor->Scintilla().Length();
+    m_editor->Scintilla().IndicatorClearRange(0, length);
+    if (!clearOnly)
+        for (const auto& field : m_snippetPositions)
+            if (field.id != 0 && field.start < field.end && field.end <= length)
+                m_editor->Scintilla().IndicatorFillRange(field.start, field.end - field.start);
 }
 
 void CAutoComplete::PrepareWordList(std::map<std::string, AutoCompleteType>& wordList) const

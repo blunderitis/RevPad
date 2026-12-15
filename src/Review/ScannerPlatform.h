@@ -4,11 +4,18 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ReviewPlatform
 {
 namespace fs = std::filesystem;
+// Git and the build tools report UTF-8 paths, including on Windows.
+inline fs::path pathFromUtf8(std::string_view text)
+{
+    return fs::path(std::u8string(text.begin(), text.end()));
+}
+
 struct Result { unsigned long code; std::string output; };
 fs::path temporaryDirectory();
 struct TempDirectory

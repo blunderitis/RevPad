@@ -31,7 +31,6 @@
 
 #include <algorithm>
 #include <format>
-#include <thread>
 #include <Uxtheme.h>
 #include <vector>
 #include <VersionHelpers.h>
@@ -46,6 +45,32 @@ static IContextMenu3* g_pcm3               = nullptr;
 
 constexpr wchar_t     thisOsPathSeparator  = L'\\';
 constexpr wchar_t     otherOsPathSeparator = L'/';
+
+static size_t MaxTreeChildren()
+{
+    constexpr auto defaultLimit = 2000;
+    const auto limit = CIniSettings::Instance().GetInt64(L"View", L"maxTreeChildren", defaultLimit);
+    return limit > 0 ? static_cast<size_t>(limit) : defaultLimit;
+}
+
+// WM_SETREDRAW(TRUE) would also unhide an intentionally hidden workspace.
+class SuspendTreeRedraw
+{
+public:
+    explicit SuspendTreeRedraw(HWND window)
+        : m_window(IsWindowVisible(window) ? window : nullptr)
+    {
+        if (m_window)
+            SendMessage(m_window, WM_SETREDRAW, FALSE, 0);
+    }
+    ~SuspendTreeRedraw()
+    {
+        if (m_window)
+            SendMessage(m_window, WM_SETREDRAW, TRUE, 0);
+    }
+private:
+    HWND m_window;
+};
 
 inline bool           IsFolderSeparator(wchar_t c)
 {
@@ -87,8 +112,6 @@ CFileTree::CFileTree(HINSTANCE hInst, void* obj)
     : CWindow(hInst)
     , ICommand(obj)
     , m_nBlockRefresh(0)
-    , m_threadsRunning(false)
-    , m_bStop(false)
     , m_bRootBusy(false)
     , m_activeItem(nullptr)
     , m_bBlockExpansion(false)
@@ -106,14 +129,11 @@ CFileTree::~CFileTree()
 void CFileTree::Clear()
 {
     m_activeItem = nullptr;
-    m_pathWatcher.ClearPaths(true);
-    for (auto& [handle, data] : m_data)
-    {
-        delete data;
-    }
-    SendMessage(*this, WM_SETREDRAW, FALSE, 0);
-    OnOutOfScope(SendMessage(*this, WM_SETREDRAW, TRUE, 0));
+    m_pathWatcher.ClearPaths();
+    CancelListings();
+    SuspendTreeRedraw redraw(*this);
     TreeView_DeleteAllItems(*this);
+    m_data.clear();
 }
 
 void CFileTree::SetPath(const std::wstring& path, bool forceRefresh, bool openedFolder)
@@ -130,36 +150,13 @@ void CFileTree::SetPath(const std::wstring& path, bool forceRefresh, bool opened
         PostMessage(GetParent(*this), WM_GITSTATUSCHANGED, 0, 0);
         InvalidateUICommand(cmdWorkspaceChangesOnly, UI_INVALIDATIONS_PROPERTY, &UI_PKEY_BooleanValue);
     }
-    if (m_bRootBusy && (m_path != path))
+    if (m_path != path)
+        Clear();
+    if (forceRefresh || m_path != path)
     {
-        m_bStop     = true;
-        int timeout = 100;
-        while (m_bRootBusy && timeout)
-        {
-            // if the root is busy but the thread has already finished,
-            // we need to handle the WM_THREADRESULTREADY message to get
-            // the busy flag cleared.
-            MSG msg;
-            while (PeekMessage(&msg, *this, WM_THREADRESULTREADY, WM_THREADRESULTREADY, PM_REMOVE))
-            {
-                TranslateMessage(&msg);
-                DispatchMessage(&msg);
-            }
-            Sleep(20);
-            --timeout;
-        }
-        m_bStop = false;
-        m_path  = path;
+        m_bBlockExpansion = false;
+        m_path = path;
         Refresh(TVI_ROOT);
-    }
-    else
-    {
-        if (forceRefresh || (m_path != path))
-        {
-            m_bBlockExpansion = false;
-            m_path            = path;
-            Refresh(TVI_ROOT);
-        }
     }
 }
 
@@ -335,106 +332,10 @@ LRESULT CALLBACK CFileTree::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam, L
         }
         break;
         case WM_THREADRESULTREADY:
-        {
-            FileTreeData* pData = reinterpret_cast<FileTreeData*>(lParam); // Will delete but not change.
-            assert(pData != nullptr);                                      // not possible.
-
-            if (m_bStop)
-            {
-                m_bRootBusy = false;
-                delete pData;
-                break; // switch
-            }
-
-            SendMessage(*this, WM_SETREDRAW, FALSE, 0);
-            OnOutOfScope(SendMessage(*this, WM_SETREDRAW, TRUE, 0));
-
-            // check if the refresh root is still there
-            FileTreeItem* fi = nullptr;
-            if (pData->refreshRoot != TVI_ROOT)
-                fi = GetFileTreeItem(*this, pData->refreshRoot);
-
-            if (((pData->refreshRoot == TVI_ROOT) && (CPathUtils::PathCompare(pData->refreshPath, m_path) == 0)) ||
-                (fi && (CPathUtils::PathCompare(fi->path, pData->refreshPath) == 0)))
-            {
-                std::wstring activePath;
-                if (HasActiveDocument())
-                {
-                    const auto& doc = GetActiveDocument();
-                    if (!doc.m_path.empty() && (m_path.size() < doc.m_path.size()))
-                    {
-                        if (CPathUtils::PathCompare(m_path, doc.m_path.substr(0, m_path.size())) == 0)
-                        {
-                            activePath = doc.m_path;
-                        }
-                    }
-                }
-                bool activepathmarked = false;
-                if (pData->data.size() < static_cast<size_t>(CIniSettings::Instance().GetInt64(L"View", L"maxTreeChildren", 2000)))
-                {
-                    for (const auto& item : pData->data)
-                    {
-                        activepathmarked = InsertItem(item.get(), pData->refreshRoot, TVI_FIRST, activePath) || activepathmarked;
-                    }
-                }
-                else
-                {
-                    ResString text(hResource, IDS_FILETREE_TOO_MANY_FILES);
-                    auto      dataSize  = pData->data.size();
-                    auto      dummyPath = std::vformat(text.c_str(), std::make_wformat_args(dataSize));
-                    auto      pFi       = std::make_unique<FileTreeItem>();
-                    pFi->path           = dummyPath;
-                    pFi->maxDummy       = true;
-                    pData->data.push_back(std::move(pFi));
-                    activepathmarked = InsertItem(pData->data.back().get(), pData->refreshRoot, TVI_FIRST, L"");
-                }
-
-                TreeView_Expand(*this, pData->refreshRoot, TVE_EXPAND);
-                TreeView_SetItemState(*this, pData->refreshRoot, 0, TVIS_CUT);
-
-                if (fi)
-                    fi->busy = false;
-                m_bRootBusy                = false;
-
-                m_data[pData->refreshRoot] = std::move(pData);
-                PostMessage(GetParent(*this), WM_GITSTATUSCHANGED, 0, 0);
-
-                if (!activePath.empty() && !activepathmarked && !m_path.empty())
-                {
-                    // the current path does not appear to be visible, so
-                    // refresh all sub-paths down to the active path
-                    std::wstring expandPath = CPathUtils::GetParentDirectory(activePath);
-                    HTREEITEM    hItem      = GetItemForPath(expandPath);
-                    if (hItem == nullptr)
-                    {
-                        while ((hItem == nullptr) && !expandPath.empty() && (expandPath.size() > m_path.size()))
-                        {
-                            expandPath = CPathUtils::GetParentDirectory(expandPath);
-                            hItem      = GetItemForPath(expandPath);
-                        }
-                        if (hItem)
-                            Refresh(hItem);
-                    }
-                }
-            }
-            else
-            {
-                m_bRootBusy = false;
-                // the refresh root is not valid anymore (e.g., the tab
-                // was changed while the thread was running), so delete
-                // the data the thread provided
-                delete pData;
-                pData = nullptr;
-            }
-        }
-            MarkActiveDocument(wParam == 0, false);
-            if (m_refreshAfterListing && !m_bRootBusy)
-            {
-                m_refreshAfterListing = false;
-                Refresh(TVI_ROOT);
-            }
-            break;
+            FinishListings();
+            return 0;
         case WM_TIMER:
+            FinishListings();
             HandleChangeNotifications();
             break;
         default:
@@ -471,11 +372,63 @@ void CFileTree::ExpandItem(HTREEITEM hItem, bool expand)
 {
     if (expand)
         Refresh(hItem, false, true);
-    else
-    {
-        auto fi = GetFileTreeItem(*this, hItem);
+    else if (auto* fi = GetFileTreeItem(*this, hItem))
         m_pathWatcher.RemovePath(fi->path);
+}
+
+static void SortItems(std::vector<std::unique_ptr<FileTreeItem>>& items)
+{
+    auto ordered = [](const auto& lhs, const auto& rhs) {
+        if (lhs->isDot)
+            return false;
+        if (rhs->isDot)
+            return true;
+
+        if (lhs->isDir != rhs->isDir)
+            return !lhs->isDir;
+
+        auto res = CompareStringEx(nullptr, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS | SORT_STRINGSORT,
+                                   lhs->path.c_str(), static_cast<int>(lhs->path.length()),
+                                   rhs->path.c_str(), static_cast<int>(rhs->path.length()),
+                                   nullptr, nullptr, 0);
+        return res == CSTR_GREATER_THAN;
+    };
+    std::sort(items.begin(), items.end(), ordered);
+}
+
+static void ListDirectory(FileTreeData& data, std::stop_token stop)
+{
+    const auto& refreshPath = data.refreshPath;
+    const auto refreshRoot = data.refreshRoot;
+    if (refreshRoot == TVI_ROOT)
+    {
+        // add an entry ".." which is used to go to the
+        // parent folder.
+        if (!PathIsRootW(refreshPath.c_str()))
+        {
+            auto parentDir = CPathUtils::GetParentDirectory(refreshPath);
+            auto fi        = std::make_unique<FileTreeItem>();
+            fi->path       = std::move(parentDir);
+            fi->isDir      = true;
+            fi->isDot      = true;
+
+            data.data.push_back(std::move(fi));
+        }
     }
+    CDirFileEnum enumerator(refreshPath);
+    enumerator.SetAttributesToIgnore(FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_VIRTUAL);
+    bool         bIsDir = false;
+    std::wstring path;
+    while (!stop.stop_requested() && enumerator.NextFile(path, &bIsDir, false))
+    {
+        auto fi   = std::make_unique<FileTreeItem>();
+        fi->path  = std::move(path);
+        fi->isDir = bIsDir;
+
+        data.data.push_back(std::move(fi));
+    }
+    if (!stop.stop_requested())
+        SortItems(data.data);
 }
 
 void CFileTree::Refresh(HTREEITEM refreshRoot, bool force /*= false*/, bool expanding /*= false*/)
@@ -491,90 +444,39 @@ void CFileTree::Refresh(HTREEITEM refreshRoot, bool force /*= false*/, bool expa
     if (m_bRootBusy)
         return;
 
-    FileTreeItem* fi = nullptr;
-    if (refreshRoot != TVI_ROOT)
-        fi = GetFileTreeItem(*this, refreshRoot);
-    if (fi)
-    {
-        if (fi->busy)
-            return;
-        fi->busy = true;
-    }
+    auto* item = refreshRoot == TVI_ROOT ? nullptr : GetFileTreeItem(*this, refreshRoot);
+    if (refreshRoot != TVI_ROOT && (!item || !item->isDir || item->busy))
+        return;
+    const auto refreshPath = item ? item->path : m_path;
+    if (refreshPath.empty() || !PathFileExists(refreshPath.c_str()))
+        return;
+
+    if (item)
+        item->busy = true;
     else
+    {
         m_bRootBusy = true;
-    if (refreshRoot == TVI_ROOT)
-    {
-        m_pathWatcher.ClearPaths(true);
-        m_pathWatcher.AddPath(m_path, false);
+        m_pathWatcher.ClearPaths();
     }
-    else
-    {
-        if (fi)
-            m_pathWatcher.AddPath(fi->path, false);
-    }
-
+    m_pathWatcher.AddPath(refreshPath);
     TreeView_SetItemState(*this, refreshRoot, TVIS_CUT, TVIS_CUT);
-
-    std::wstring refreshPath = m_path;
     {
-        SendMessage(*this, WM_SETREDRAW, FALSE, 0);
-        OnOutOfScope(SendMessage(*this, WM_SETREDRAW, TRUE, 0));
-
+        SuspendTreeRedraw redraw(*this);
         if (!expanding)
             SetActiveItem(nullptr);
-
-        if (refreshRoot != TVI_ROOT)
-        {
-            const FileTreeItem* pTreeItem = GetFileTreeItem(*this, refreshRoot);
-            if (pTreeItem && pTreeItem->isDir)
-            {
-                refreshPath = pTreeItem->path;
-            }
-            else
-            {
-                m_bRootBusy = false;
-                return;
-            }
-        }
-
-        if (refreshRoot == TVI_ROOT)
+        if (!item)
             TreeView_DeleteAllItems(*this);
         else
-        {
-            HWND hTree = *this;
-            RecurseTree(TreeView_GetChild(*this, refreshRoot), [hTree](HTREEITEM hItem) -> bool {
-                TreeView_DeleteItem(hTree, hItem);
-                return false;
-            });
-        }
-
-        for (auto it = m_data.cbegin(); it != m_data.cend(); /* no increment */)
-        {
-            if (PathIsChild(refreshPath, it->second->refreshPath))
+            while (auto child = TreeView_GetChild(*this, refreshRoot))
             {
-                delete it->second;
-                it = m_data.erase(it);
+                if (!TreeView_DeleteItem(*this, child))
+                {
+                    item->busy = false;
+                    TreeView_SetItemState(*this, refreshRoot, 0, TVIS_CUT);
+                    return;
+                }
             }
-            else
-                ++it;
-        }
-        auto oldDataIt = m_data.find(refreshRoot);
-        if (oldDataIt != m_data.end())
-        {
-            delete oldDataIt->second;
-            m_data.erase(oldDataIt);
-        }
-
-        if (refreshPath.empty())
-        {
-            m_bRootBusy = false;
-            return;
-        }
-        if (!PathFileExists(refreshPath.c_str()))
-        {
-            m_bRootBusy = false;
-            return;
-        }
+        DiscardListings(refreshRoot, refreshPath);
     }
 
     if (m_changesOnly && refreshRoot == TVI_ROOT && gitMarks)
@@ -593,80 +495,142 @@ void CFileTree::Refresh(HTREEITEM refreshRoot, bool force /*= false*/, bool expa
             item->displayPath = path.substr(start);
             data->data.push_back(std::move(item));
         }
-        SendMessage(*this, WM_THREADRESULTREADY, 0, reinterpret_cast<LPARAM>(data.release()));
+        ApplyListing(std::move(data), expanding);
         return;
     }
-    m_threadsRunning = true;
 
-    std::thread(&CFileTree::RefreshThread, this, refreshRoot, refreshPath, expanding).detach();
+    auto& listing = m_listings.emplace_back();
+    listing.expanding = expanding;
+    listing.result = std::make_unique<FileTreeData>();
+    listing.result->refreshRoot = refreshRoot;
+    listing.result->refreshPath = refreshPath;
+    try
+    {
+        listing.worker = std::jthread([&listing, window = static_cast<HWND>(*this)](std::stop_token stop) {
+            try
+            {
+                ListDirectory(*listing.result, stop);
+            }
+            catch (const std::exception&)
+            {
+                listing.result->data.clear();
+            }
+            listing.ready = true;
+            PostMessage(window, WM_THREADRESULTREADY, 0, 0);
+        });
+    }
+    catch (const std::system_error&)
+    {
+        listing.ready = true;
+        FinishListings();
+    }
 }
 
-void CFileTree::RefreshThread(HTREEITEM refreshRoot, const std::wstring& refreshPath, bool expanding)
+void CFileTree::DiscardListings(HTREEITEM root, const std::wstring& path)
 {
-    m_bStop = false;
-    OnOutOfScope(m_threadsRunning = false;);
+    auto discarded = [&](const FileTreeData& data) {
+        return root == TVI_ROOT || data.refreshRoot == root || PathIsChild(path, data.refreshPath);
+    };
+    for (auto& listing : m_listings)
+        if (discarded(*listing.result))
+            listing.worker.request_stop();
+    std::erase_if(m_data, [&](const auto& entry) { return discarded(*entry.second); });
+}
 
-    auto data         = new FileTreeData();
-    data->refreshPath = refreshPath;
-    data->refreshRoot = refreshRoot;
-    data->data.reserve(50000);
-
-    if (refreshRoot == TVI_ROOT)
+void CFileTree::FinishListings()
+{
+    // A window message is only a wakeup. A closed tree never leaves heap pointers in the queue.
+    for (;;)
     {
-        // add an entry ".." which is used to go to the
-        // parent folder.
-        if (refreshPath.size() > 3)
-        {
-            auto parentDir = CPathUtils::GetParentDirectory(refreshPath);
-            auto fi        = std::make_unique<FileTreeItem>();
-            fi->path       = std::move(parentDir);
-            fi->isDir      = true;
-            fi->isDot      = true;
+        auto done = std::find_if(m_listings.begin(), m_listings.end(), [](const Listing& job) {
+            return job.ready.load();
+        });
+        if (done == m_listings.end())
+            return;
+        const bool cancelled = done->worker.get_stop_token().stop_requested();
+        const bool expanding = done->expanding;
+        auto data = std::move(done->result);
+        m_listings.erase(done);
+        if (!cancelled)
+            ApplyListing(std::move(data), expanding);
+    }
+}
 
-            data->data.push_back(std::move(fi));
+void CFileTree::ApplyListing(std::unique_ptr<FileTreeData> pData, bool expanding)
+{
+    auto* fi = pData->refreshRoot == TVI_ROOT ? nullptr : GetFileTreeItem(*this, pData->refreshRoot);
+    if (pData->refreshRoot != TVI_ROOT && (!fi || CPathUtils::PathCompare(fi->path, pData->refreshPath) != 0))
+        return;
+
+    SuspendTreeRedraw redraw(*this);
+
+    std::wstring activePath;
+    if (HasActiveDocument())
+    {
+        const auto& doc = GetActiveDocument();
+        if (!doc.m_path.empty() && (m_path.size() < doc.m_path.size()))
+        {
+            if (CPathUtils::PathCompare(m_path, doc.m_path.substr(0, m_path.size())) == 0)
+            {
+                activePath = doc.m_path;
+            }
         }
     }
-    CDirFileEnum enumerator(refreshPath);
-    enumerator.SetAttributesToIgnore(FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_VIRTUAL);
-    bool         bIsDir = false;
-    std::wstring path;
-    while (enumerator.NextFile(path, &bIsDir, false) && !m_bStop)
+    bool activepathmarked = false;
+    if (pData->data.size() < MaxTreeChildren())
     {
-        auto fi   = std::make_unique<FileTreeItem>();
-        fi->path  = std::move(path);
-        fi->isDir = bIsDir;
-
-        data->data.push_back(std::move(fi));
+        for (const auto& item : pData->data)
+        {
+            activepathmarked = InsertItem(item.get(), pData->refreshRoot, TVI_FIRST, activePath) || activepathmarked;
+        }
     }
-    if (m_bStop)
+    else
     {
-        delete data;
+        ResString text(hResource, IDS_FILETREE_TOO_MANY_FILES);
+        auto      dataSize  = pData->data.size();
+        auto      dummyPath = std::vformat(text.c_str(), std::make_wformat_args(dataSize));
+        auto      pFi       = std::make_unique<FileTreeItem>();
+        pFi->path           = dummyPath;
+        pFi->maxDummy       = true;
+        pData->data.push_back(std::move(pFi));
+        activepathmarked = InsertItem(pData->data.back().get(), pData->refreshRoot, TVI_FIRST, L"");
+    }
+
+    TreeView_Expand(*this, pData->refreshRoot, TVE_EXPAND);
+    TreeView_SetItemState(*this, pData->refreshRoot, 0, TVIS_CUT);
+
+    if (fi)
+        fi->busy = false;
+    else
         m_bRootBusy = false;
-        return;
-    }
-    std::sort(data->data.begin(), data->data.end(), [](const auto& lhs, const auto& rhs) {
-        if (lhs->isDot)
-            return false;
-        if (rhs->isDot)
-            return true;
 
-        if (lhs->isDir != rhs->isDir)
-            return !lhs->isDir;
+    const auto root = pData->refreshRoot;
+    m_data[root] = std::move(pData);
+    PostMessage(GetParent(*this), WM_GITSTATUSCHANGED, 0, 0);
 
-        auto res = CompareStringEx(nullptr, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS | SORT_STRINGSORT,
-                                   lhs->path.c_str(), static_cast<int>(lhs->path.length()),
-                                   rhs->path.c_str(), static_cast<int>(rhs->path.length()),
-                                   nullptr, nullptr, 0);
-        return res == CSTR_GREATER_THAN;
-    });
-
-    if (m_bStop)
+    if (!m_changesOnly && !activePath.empty() && !activepathmarked && !m_path.empty())
     {
-        delete data;
-        m_bRootBusy = false;
-        return;
+        // the current path does not appear to be visible, so
+        // refresh all sub-paths down to the active path
+        std::wstring expandPath = CPathUtils::GetParentDirectory(activePath);
+        HTREEITEM    hItem      = GetItemForPath(expandPath);
+        if (hItem == nullptr)
+        {
+            while ((hItem == nullptr) && !expandPath.empty() && (expandPath.size() > m_path.size()))
+            {
+                expandPath = CPathUtils::GetParentDirectory(expandPath);
+                hItem      = GetItemForPath(expandPath);
+            }
+            if (hItem)
+                Refresh(hItem);
+        }
     }
-    PostMessage(*this, WM_THREADRESULTREADY, static_cast<WPARAM>(expanding), reinterpret_cast<LPARAM>(data));
+    MarkActiveDocument(!expanding, false);
+    if (m_refreshAfterListing && !m_bRootBusy)
+    {
+        m_refreshAfterListing = false;
+        Refresh(TVI_ROOT);
+    }
 }
 
 HTREEITEM CFileTree::GetHitItem() const
@@ -893,42 +857,32 @@ void CFileTree::SetActiveItem(HTREEITEM hItem)
 
 bool CFileTree::PathIsChild(const std::wstring& parent, const std::wstring& child)
 {
-    std::wstring sChildAsParent = child.substr(0, parent.size());
-    if (sChildAsParent.empty())
+    if (parent.empty() || child.size() <= parent.size())
         return false;
-    if (CPathUtils::PathCompare(parent, sChildAsParent) != 0)
-        return false;
-
-    if (IsFolderSeparator(*parent.rbegin()))
-    {
-        if (!IsFolderSeparator(*sChildAsParent.rbegin()))
-            return false;
-    }
-    else
-    {
-        if (!IsFolderSeparator(child[parent.size()]))
-            return false;
-    }
-    return true;
+    return (IsFolderSeparator(parent.back()) || IsFolderSeparator(child[parent.size()])) &&
+           CPathUtils::PathCompare(parent, child.substr(0, parent.size())) == 0;
 }
 
 void CFileTree::HandleChangeNotifications()
 {
     auto changedPaths = m_pathWatcher.GetChangedPaths();
-    if (changedPaths.empty())
+    if (!changedPaths.refresh && changedPaths.paths.empty())
         return;
     PostMessage(GetParent(*this), WM_GITSTATUSCHANGED, 0, 0);
     if (m_changesOnly) return; // The Git status result supplies this view.
-    if (changedPaths.size() > 20)
+    if (m_bRootBusy)
     {
-        // more than twenty new and/or deleted files: just
-        // refresh the whole tree
+        m_refreshAfterListing = true;
+        return;
+    }
+    if (changedPaths.refresh)
+    {
         Refresh(TVI_ROOT);
     }
     else
     {
         bool refreshRoot = false;
-        for (const auto& [action, path] : changedPaths)
+        for (const auto& [action, path] : changedPaths.paths)
         {
             if (refreshRoot)
                 break;
@@ -945,27 +899,15 @@ void CFileTree::HandleChangeNotifications()
                     auto dirIt = m_data.find(hDir);
                     if (hDir && dirIt != m_data.end())
                     {
-                        if (auto& data = dirIt->second->data; data.size() < static_cast<size_t>(CIniSettings::Instance().GetInt64(L"View", L"maxTreeChildren", 2000)))
+                        if (auto& data = dirIt->second->data; data.size() < MaxTreeChildren())
                         {
+                            if (GetItemForPath(path))
+                                break; // The initial listing already included this notification.
                             auto fi   = std::make_unique<FileTreeItem>();
                             fi->isDir = PathIsDirectory(path.c_str()) != 0;
                             fi->path  = path;
                             data.push_back(std::move(fi));
-                            std::sort(data.begin(), data.end(), [](const auto& lhs, const auto& rhs) {
-                                if (lhs->isDot)
-                                    return false;
-                                if (rhs->isDot)
-                                    return true;
-
-                                if (lhs->isDir != rhs->isDir)
-                                    return !lhs->isDir;
-
-                                auto res = CompareStringEx(nullptr, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS | SORT_STRINGSORT,
-                                                           lhs->path.c_str(), static_cast<int>(lhs->path.length()),
-                                                           rhs->path.c_str(), static_cast<int>(rhs->path.length()),
-                                                           nullptr, nullptr, 0);
-                                return res == CSTR_GREATER_THAN;
-                            });
+                            SortItems(data);
                             HTREEITEM insertAfter = TVI_FIRST;
                             auto      foundIt     = std::find_if(data.begin(), data.end(), [&](const auto& fti) -> bool { return CPathUtils::PathCompare(fti->path, path) == 0; });
                             auto      nextIt      = foundIt;
@@ -1003,7 +945,16 @@ void CFileTree::HandleChangeNotifications()
                             refreshRoot = true;
                             break;
                         }
-                        TreeView_DeleteItem(*this, hItem);
+                        if (!TreeView_DeleteItem(*this, hItem))
+                        {
+                            refreshRoot = true;
+                            break;
+                        }
+                        if ((*found)->isDir)
+                        {
+                            m_pathWatcher.RemovePath(path);
+                            DiscardListings(hItem, path);
+                        }
                         data.erase(found);
                     }
                 }
@@ -1200,13 +1151,12 @@ void CFileTree::BlockRefresh(bool bBlock)
     }
 }
 
-void CFileTree::OnClose()
+void CFileTree::CancelListings()
 {
-    m_bStop    = true;
-    auto start = GetTickCount64();
-    while (m_threadsRunning && (GetTickCount64() - start < 5000))
-        Sleep(10);
-    m_bStop = true;
+    for (auto& listing : m_listings)
+        listing.worker.request_stop();
+    m_bRootBusy = false;
+    m_refreshAfterListing = false;
 }
 
 HTREEITEM CFileTree::GetItemForPath(const std::wstring& expandpath)

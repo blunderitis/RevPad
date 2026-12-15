@@ -2,7 +2,6 @@
 #include "EncodingDetection.h"
 #include "../EditorHistory.h"
 #include <editorconfig/editorconfig.h>
-#include <charconv>
 
 namespace
 {
@@ -119,7 +118,7 @@ const std::vector<Encoding>& availableEncodings(bool reload)
     struct Choices { std::vector<Encoding> all, readers; };
     static const auto choices = [] {
         Choices result;
-        for (auto format : formats)
+        for (const auto& format : formats)
         {
             auto reader = g_iconv_open("UTF-8", format.charset);
             if (reader == reinterpret_cast<GIConv>(-1)) continue;
@@ -137,7 +136,7 @@ const std::vector<Encoding>& availableEncodings(bool reload)
 
 bool knownEncoding(Encoding encoding)
 {
-    for (auto format : formats)
+    for (const auto& format : formats)
         if (format.encoding == encoding) return true;
     return false;
 }
@@ -150,7 +149,7 @@ const char* encodingName(Encoding encoding)
     if (encoding == Encoding::Utf16BEPlain) return "UTF-16BE (no BOM)";
     if (encoding == Encoding::Utf8Bom)
         return "UTF-8 BOM";
-    for (auto format : formats)
+    for (const auto& format : formats)
         if (encoding == format.encoding)
             return format.charset;
     return "UTF-8";
@@ -175,7 +174,7 @@ bool decodeFile(std::string& bytes, Encoding& encoding, GError** error, std::opt
         return convert(bytes, signature->bom.size(), signature->charset, "UTF-8", error);
     }
     encoding = Encoding::Utf8;
-    for (auto format : formats)
+    for (const auto& format : formats)
         if (hint == format.encoding && format.bom.empty() && format.encoding != Encoding::Utf8)
         {
             encoding = format.encoding;
@@ -189,7 +188,7 @@ bool decodeFile(std::string& bytes, Encoding& encoding, GError** error, std::opt
         else if (charset == "GB2312" || charset == "GBK") charset = "CP936";
         else if (charset == "IBM866") charset = "CP866";
         else if (charset == "windows-874") charset = "CP874";
-        for (auto format : formats)
+        for (const auto& format : formats)
         {
             if (!format.bom.empty() || g_ascii_strcasecmp(format.charset, charset.data()) != 0) continue;
             if (convert(bytes, 0, format.charset, "UTF-8", nullptr))
@@ -202,7 +201,7 @@ bool decodeFile(std::string& bytes, Encoding& encoding, GError** error, std::opt
 
 bool encodeFile(std::string& text, Encoding encoding, GError** error)
 {
-    for (auto format : formats)
+    for (const auto& format : formats)
     {
         if (format.encoding != encoding)
             continue;
@@ -238,15 +237,12 @@ FileRules fileRules(GFile* file)
             const char *name, *raw;
             editorconfig_handle_get_name_value(handle, i, &name, &raw);
             std::string_view key(name), value(raw);
-            int number = 0;
-            auto parsed = std::from_chars(value.begin(), value.end(), number);
-            bool width = parsed.ec == std::errc{} && parsed.ptr == value.end() && number > 0;
             if (key == "indent_style" && (value == "tab" || value == "space"))
                 rules.useTabs = value == "tab";
-            else if (key == "indent_size" && width)
-                rules.indent = number;
-            else if (key == "tab_width" && width)
-                rules.tabWidth = number;
+            else if (key == "indent_size")
+                rules.indent = Indentation::parseWidth(value).value_or(0);
+            else if (key == "tab_width")
+                rules.tabWidth = Indentation::parseWidth(value).value_or(Indentation::defaultWidth);
             else if (key == "trim_trailing_whitespace") rules.trim = value == "true";
             else if (key == "insert_final_newline") rules.finalNewline = value == "true";
             else if (key == "charset")

@@ -18,7 +18,6 @@ private:
     GtkWidget *editorWidget, *layout, *query, *replacement, *replaceRow, *status, *matchCase, *wholeWord, *regex;
     std::ptrdiff_t emptyMatch = -1;
     bool regexEnabled() const;
-    void replaceTarget(std::string_view with);
     void show(bool replace);
     void close();
     void setFlags();

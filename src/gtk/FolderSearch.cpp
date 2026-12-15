@@ -11,6 +11,10 @@
 
 namespace
 {
+constexpr size_t maxMatches = 2000;
+constexpr size_t previewBytes = 480;
+constexpr size_t trailingContext = 80;
+
 struct Match { std::string path, text; int line, column, length; };
 struct Query
 {
@@ -46,12 +50,14 @@ struct Search
 
 std::string resultBytes(json_object* field)
 {
-    if (auto* text = json_object_object_get(field, "text"))
+    if (!json_object_is_type(field, json_type_object)) return {};
+    if (auto* text = json_object_object_get(field, "text"); json_object_is_type(text, json_type_string))
         return {json_object_get_string(text), static_cast<size_t>(json_object_get_string_len(text))};
     auto* bytes = json_object_object_get(field, "bytes");
-    if (!bytes) return {};
+    if (!json_object_is_type(bytes, json_type_string)) return {};
     gsize length = 0;
     auto* decoded = g_base64_decode(json_object_get_string(bytes), &length);
+    if (!decoded) return {};
     std::string result(reinterpret_cast<char*>(decoded), length);
     g_free(decoded);
     return result;
@@ -60,9 +66,9 @@ std::string resultBytes(json_object* field)
 std::string previewMarkup(std::string_view line, size_t start, size_t end)
 {
     // Keep the match visible even on minified lines, with enough context on each side.
-    size_t first = start > 240 ? start - 240 : 0;
+    size_t first = start > previewBytes / 2 ? start - previewBytes / 2 : 0;
     while (first < start && (static_cast<unsigned char>(line[first]) & 0xc0) == 0x80) ++first;
-    size_t last = std::min(line.size(), std::max(first + 480, end + 80));
+    size_t last = std::min(line.size(), std::max(first + previewBytes, end + trailingContext));
     while (last < line.size() && (static_cast<unsigned char>(line[last]) & 0xc0) == 0x80) ++last;
     auto escape = [&](size_t from, size_t to) {
         auto* valid = g_utf8_make_valid(line.data() + from, to - from);
@@ -79,19 +85,29 @@ std::string previewMarkup(std::string_view line, size_t start, size_t end)
 void readMatches(Query& query, const char* record)
 {
     std::unique_ptr<json_object, decltype(&json_object_put)> json(json_tokener_parse(record), json_object_put);
-    if (g_strcmp0(json_object_get_string(json_object_object_get(json.get(), "type")), "match")) return;
+    if (!json_object_is_type(json.get(), json_type_object) ||
+        g_strcmp0(json_object_get_string(json_object_object_get(json.get(), "type")), "match")) return;
     auto* data = json_object_object_get(json.get(), "data");
+    if (!json_object_is_type(data, json_type_object)) return;
     auto path = resultBytes(json_object_object_get(data, "path"));
     auto line = resultBytes(json_object_object_get(data, "lines"));
-    auto row = json_object_get_int(json_object_object_get(data, "line_number"));
+    auto number = [](json_object* value) {
+        if (!json_object_is_type(value, json_type_int))
+            return -1;
+        const auto n = json_object_get_int64(value);
+        return n >= 0 && n <= G_MAXINT ? static_cast<int>(n) : -1;
+    };
+    auto row = number(json_object_object_get(data, "line_number"));
     auto* matches = json_object_object_get(data, "submatches");
-    if (!matches || path.empty() || row < 1) return;
+    if (!json_object_is_type(matches, json_type_array) || path.empty() || path.find('\0') != path.npos || row < 1)
+        return;
     line.erase(line.find_last_not_of("\r\n") + 1);
-    for (size_t i = 0; i < json_object_array_length(matches) && query.matches.size() < 2000; ++i)
+    for (size_t i = 0; i < json_object_array_length(matches) && query.matches.size() < maxMatches; ++i)
     {
         auto* match = json_object_array_get_idx(matches, i);
-        int start = json_object_get_int(json_object_object_get(match, "start"));
-        int end = json_object_get_int(json_object_object_get(match, "end"));
+        if (!json_object_is_type(match, json_type_object)) continue;
+        int start = number(json_object_object_get(match, "start"));
+        int end = number(json_object_object_get(match, "end"));
         if (start < 0 || end < start || static_cast<size_t>(end) > line.size()) continue;
         query.matches.push_back({path, previewMarkup(line, start, end), row, start, end - start});
     }
@@ -170,7 +186,7 @@ void run(GTask* task, gpointer, gpointer data, GCancellable* cancel)
             readMatches(query, record);
             g_free(record);
         }
-        if (error || query.matches.size() == 2000)
+        if (error || query.matches.size() >= maxMatches)
         {
             query.truncated = !error;
             break;
@@ -216,7 +232,7 @@ void finished(GObject* object, GAsyncResult* result, gpointer)
     }
     std::string status = std::to_string(query.matches.size()) + (query.filenames ? " matching files" : " matches");
     if (query.truncated)
-        status = query.filenames ? "Showing the first 2000 matching files" : "Showing the first 2000 matches";
+        status = "Showing the first " + status;
     if (error)
     {
         status += std::string(" — ") + error->message;
