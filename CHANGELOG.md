@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Select a Git comparison from Review Tools, including staged changes, the previous commit, a branch point with main, a commit or ref, and a local checkpoint that survives commits.
-- Track review progress per workspace, see added and removed line counts, mark files reviewed and advance, and hide reviewed files. Files that change again return to the review list.
+- Show color-coded words such as Modified, New, and Deleted in the workspace. Hover over a file for line counts and staging details.
+- Track review progress per workspace, mark files reviewed and advance, and hide reviewed files. Files that change again return to the review list.
 - Search changed functions across the workspace, hover over the Git gutter for line history, and revert a change with one undoable edit.
 - Add local line notes and copy a Markdown review with file and line references.
 - Run CTest, Make, Cargo, and Go project tests with Shift+F7, stop a running test command, and jump to reported failures.

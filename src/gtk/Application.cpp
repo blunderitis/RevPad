@@ -893,7 +893,7 @@ void reviewAction(GSimpleAction* action, GVariant*, gpointer data)
                 const auto& files = work.files;
                 std::vector<ChoiceRow> rows;
                 for (const auto& [name, change] : files)
-                    rows.push_back({name.string(), std::string(1, change.kind) + change.suffix()});
+                    rows.push_back({name.string(), change.label(change.kind)});
                 if (rows.empty()) throw std::runtime_error("No changed files.");
                 auto index = chooseRow(parent, "Review Files", "Filter files, including deletions", "_Toggle", rows);
                 if (index >= 0)

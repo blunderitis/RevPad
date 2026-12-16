@@ -20,6 +20,8 @@ For example, after a first review, save your edits and press **Ctrl+Shift+F8**. 
 | Ctrl+Shift+F10 | Copy the workspace’s notes with relative paths and line numbers as Markdown |
 | Shift+F7 | Run project tests and open Test Output |
 
+The workspace shows a colored word beside each changed file. **New** means Git has yet to track the file. **Added** means the file has been added to Git. **Modified**, **Deleted**, **Renamed**, and **Conflict** describe changes to tracked files. Hover over a file for its path, staging details, and available line counts.
+
 A checkmark means the current version was reviewed. A circular arrow flags a file that has changed since review. **Toggle reviewed by filename** also covers deleted files. Progress is local to the workspace and comparison. Notes belong to the workspace and stay on this computer until you copy and share them. Their line numbers follow edits saved from the open document. External rewrites can move code away from a saved line.
 
 Hover over the Git gutter beside a saved line for its author, date, commit, and subject. Right-click the gutter to add a note or revert a change. Reverting edits the open buffer, leaving the index untouched. Switch to **Working tree** before reverting when the staged and open versions differ. The workspace list and function search use saved files. Save first to include pending editor changes.

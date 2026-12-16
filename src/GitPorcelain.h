@@ -3,6 +3,21 @@
 #include <optional>
 #include <string_view>
 
+// A row has room for one description. Prefer a rename or addition over a
+// subsequent edit and a deletion over either. The tooltip keeps both states.
+constexpr char strongerGitStatus(char a, char b)
+{
+    constexpr std::string_view priority = "UDRCATM?";
+    return priority.find(a) <= priority.find(b) ? a : b;
+}
+
+constexpr char gitStatusKind(char index, char worktree)
+{
+    if (index == worktree && (index == 'A' || index == 'D'))
+        return 'U';
+    return strongerGitStatus(index, worktree);
+}
+
 struct GitStatusEntry
 {
     char index, worktree;

@@ -4,38 +4,15 @@
 #include <filesystem>
 #include <optional>
 
-namespace
-{
-int priority(char code)
-{
-    switch (code)
-    {
-        case 'U': return 6;
-        case 'D': return 5;
-        case 'R': case 'C': return 4;
-        case 'M': case 'T': return 3;
-        case 'A': return 2;
-        case '?': return 1;
-        default: return 0;
-    }
-}
-
-char strongest(char a, char b) { return priority(a) >= priority(b) ? a : b; }
-
-
-}
-
 char PathStatus::summary() const
 {
-    if (index == 'U' || worktree == 'U' || (index == 'A' && worktree == 'A') || (index == 'D' && worktree == 'D'))
-        return 'U';
-    return strongest(index, worktree);
+    return gitStatusKind(index, worktree);
 }
 
 void PathStatus::merge(PathStatus other)
 {
-    index = strongest(index, other.index);
-    worktree = strongest(worktree, other.worktree);
+    index = strongerGitStatus(index, other.index);
+    worktree = strongerGitStatus(worktree, other.worktree);
 }
 
 bool hasTrackedWorkspaceChanges(GFile* folder, GCancellable* cancel)
@@ -56,18 +33,20 @@ std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* 
         return {};
     const std::filesystem::path directory(name);
     g_free(name);
-    const char* top[] = {"git", "rev-parse", "--show-toplevel", nullptr};
-    auto root = gitOutput(directory.c_str(), top, cancel);
-    if (!root || root->empty() || root->back() != '\n')
+    // Porcelain paths start at the Git root. Keep the workspace's own path
+    // spelling so rows still match when a folder was opened through a symlink.
+    const char* location[] = {"git", "rev-parse", "--show-prefix", nullptr};
+    auto prefix = gitOutput(directory.c_str(), location, cancel);
+    if (!prefix || prefix->empty() || prefix->back() != '\n')
         return {};
-    root->pop_back();
+    prefix->pop_back();
     const char* command[] = {"git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", nullptr};
     auto bytes = gitOutput(directory.c_str(), command, cancel);
     WorkspaceStatus result;
     if (!bytes)
         return {};
-    auto add = [&](std::string_view relative, PathStatus mark, bool listed) {
-        auto path = (std::filesystem::path(*root) / relative).lexically_normal();
+    auto add = [&](const std::filesystem::path& relative, PathStatus mark, bool listed) {
+        auto path = (directory / relative).lexically_normal();
         auto inside = path.lexically_relative(directory);
         if (inside.empty() || *inside.begin() == "..")
             return;
@@ -86,9 +65,10 @@ std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* 
         auto entry = nextGitStatus(records);
         if (!entry || g_cancellable_is_cancelled(cancel))
             return {};
-        add(entry->path, {entry->index, entry->worktree}, true);
-        if (entry->renamed())
-            add(entry->original, {'D', ' '}, false);
+        if (entry->path.starts_with(*prefix))
+            add(entry->path.substr(prefix->size()), {entry->index, entry->worktree}, true);
+        if (entry->renamed() && entry->original.starts_with(*prefix))
+            add(entry->original.substr(prefix->size()), {'D', ' '}, false);
     }
     if (!session) return result;
     std::atomic_bool stop{false};
@@ -103,7 +83,7 @@ std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* 
         {
             auto path = directory / relative;
             if (session->mode != Review::Mode::Working)
-                add(path.lexically_relative(*root).string(), {change.kind, ' '}, true);
+                add(relative, {change.kind, ' '}, true);
             auto it = result.find(path.string());
             if (it != result.end() && it->second.listed) it->second.review = change;
         }

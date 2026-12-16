@@ -10,6 +10,12 @@ namespace Review
 namespace fs = std::filesystem;
 enum class Mode { Working, Staged, Previous, Main, Commit, Checkpoint };
 inline constexpr int comparisonCount = static_cast<int>(Mode::Checkpoint) + 1;
+struct StatusStyle
+{
+    const char* name;
+    unsigned dark, light; // RGB
+};
+StatusStyle statusStyle(char status);
 struct Change
 {
     char kind = 'M';
@@ -17,7 +23,8 @@ struct Change
     bool reviewed = false, outdated = false;
     std::string version;
     bool operator==(const Change&) const = default;
-    std::string suffix() const;
+    std::string label(char status) const;
+    std::string details(char status, bool staged, bool unstaged) const;
 };
 using Changes = std::map<fs::path, Change>;
 using Ranges = std::map<fs::path, std::vector<std::pair<int, int>>>;

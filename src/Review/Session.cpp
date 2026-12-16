@@ -327,11 +327,47 @@ Ranges Session::ranges(const std::atomic_bool& stop) const
     return edits;
 }
 
-std::string Change::suffix() const
+StatusStyle statusStyle(char status)
 {
-    std::string text = reviewed ? "  \xe2\x9c\x93" : outdated ? "  \xe2\x86\xbb" : "";
-    if (added >= 0 && removed >= 0)
-        text += "  +" + std::to_string(added) + " \xe2\x88\x92" + std::to_string(removed);
+    switch (status)
+    {
+        case 'U': case '!': return {"Conflict", 0xff98c3, 0x9c1859};
+        case 'D': return {"Deleted", 0xff8981, 0xa61919};
+        case '?': return {"New", 0x65dccc, 0x066d63};
+        case 'A': return {"Added", 0x82d291, 0x196f39};
+        case 'R': return {"Renamed", 0x82bfff, 0x1b62a7};
+        case 'C': return {"Copied", 0xc3acff, 0x643aab};
+        case 'T': return {"Type changed", 0xc3acff, 0x643aab};
+        case 'M': return {"Modified", 0xefc069, 0x855500};
+        default: return {"Changed", 0xefc069, 0x855500};
+    }
+}
+
+std::string Change::label(char status) const
+{
+    std::string text = reviewed ? "\xe2\x9c\x93 " : outdated ? "\xe2\x86\xbb " : "";
+    return text + statusStyle(status).name;
+}
+
+std::string Change::details(char status, bool staged, bool unstaged) const
+{
+    std::string text = statusStyle(status).name;
+    if (status == '?') text += " (untracked)";
+    else if (status != 'U' && status != '!')
+    {
+        if (staged && unstaged) text += " (staged and unstaged changes)";
+        else if (staged) text += " (staged)";
+        else if (unstaged) text += " (unstaged)";
+    }
+    // The review diff treats a rename or copy as a whole new file.
+    // Avoid reporting its entire length as additions in the status tooltip.
+    if (!version.empty() && added >= 0 && removed >= 0 && status != 'R' && status != 'C')
+    {
+        text += "\n" + std::to_string(added) + (added == 1 ? " line added, " : " lines added, ");
+        text += std::to_string(removed) + (removed == 1 ? " line removed" : " lines removed");
+    }
+    if (reviewed) text += "\nReviewed";
+    else if (outdated) text += "\nChanged since review";
     return text;
 }
 

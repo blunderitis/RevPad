@@ -2,6 +2,7 @@
 #include "../ChangedFileNavigation.h"
 #include "Preferences.h"
 #include "WorkspaceGit.h"
+#include "Theme.h"
 
 #include <algorithm>
 #include <memory>
@@ -455,6 +456,24 @@ void activate(GtkTreeView* tree, GtkTreePath* path, GtkTreeViewColumn*, gpointer
     g_clear_object(&file);
 }
 
+const PathStatus* rowStatus(Workspace& state, GtkTreeModel* model, GtkTreeIter* iter, std::string* name = nullptr)
+{
+    GFile* file = nullptr;
+    gtk_tree_model_get(model, iter, File, &file, -1);
+    if (!file) return nullptr;
+    auto* path = g_file_get_path(file);
+    auto found = path ? state.marks.find(path) : state.marks.end();
+    if (path && name)
+    {
+        auto* display = g_filename_display_name(path);
+        *name = display;
+        g_free(display);
+    }
+    g_free(path);
+    g_object_unref(file);
+    return found == state.marks.end() ? nullptr : &found->second;
+}
+
 void configureTree(GtkTreeView* tree, Workspace* state)
 {
     gtk_tree_view_set_headers_visible(tree, FALSE);
@@ -464,29 +483,60 @@ void configureTree(GtkTreeView* tree, Workspace* state)
     gtk_tree_view_column_pack_start(column, icon, FALSE);
     gtk_tree_view_column_add_attribute(column, icon, "icon-name", Icon);
     auto* text = gtk_cell_renderer_text_new();
+    g_object_set(text, "ellipsize", PANGO_ELLIPSIZE_MIDDLE, nullptr);
     gtk_tree_view_column_pack_start(column, text, TRUE);
     gtk_tree_view_column_add_attribute(column, text, "text", Label);
     auto* badge = gtk_cell_renderer_text_new();
+    g_object_set(badge, "weight", PANGO_WEIGHT_SEMIBOLD, "xalign", 1.0, "xpad", 5u, nullptr);
     gtk_tree_view_column_pack_end(column, badge, FALSE);
     gtk_tree_view_column_set_cell_data_func(column, badge, +[](GtkTreeViewColumn*, GtkCellRenderer* renderer,
         GtkTreeModel* model, GtkTreeIter* iter, gpointer data) {
-        auto& workspace = *static_cast<Workspace*>(data);
-        GFile* file = nullptr;
-        gtk_tree_model_get(model, iter, File, &file, -1);
-        auto* path = file ? g_file_get_path(file) : nullptr;
-        auto mark = path ? workspace.marks.find(path) : workspace.marks.end();
-        std::string text;
-        if (mark != workspace.marks.end())
+        auto* status = rowStatus(*static_cast<Workspace*>(data), model, iter);
+        if (!status)
         {
-            if (model == gtk_tree_view_get_model(workspace.changes) && mark->second.listed)
-                text = mark->second.review.suffix() + "  ";
-            if (mark->second.index != ' ') text += mark->second.index;
-            if (mark->second.worktree != ' ' && mark->second.worktree != '?') text += mark->second.worktree;
+            g_object_set(renderer, "text", "", "foreground-set", FALSE, nullptr);
+            return;
         }
-        g_object_set(renderer, "text", text.c_str(), "weight", PANGO_WEIGHT_BOLD, nullptr);
-        g_free(path);
-        g_clear_object(&file);
+        const auto kind = status->summary();
+        auto label = status->listed ? status->review.label(kind) : kind == 'U' ? "Conflict" : "Changes";
+        auto style = Review::statusStyle(kind);
+        auto rgb = editorUsesDarkTheme() ? style.dark : style.light;
+        GdkRGBA color{(rgb >> 16) / 255., ((rgb >> 8) & 255) / 255., (rgb & 255) / 255., 1};
+        g_object_set(renderer, "text", label.c_str(), "foreground-rgba", &color, nullptr);
     }, state, nullptr);
+    gtk_widget_set_has_tooltip(GTK_WIDGET(tree), TRUE);
+    g_signal_connect(tree, "query-tooltip", G_CALLBACK(+[](GtkWidget* widget, gint x, gint y, gboolean keyboard,
+        GtkTooltip* tooltip, gpointer data) -> gboolean {
+        auto* view = GTK_TREE_VIEW(widget);
+        GtkTreeModel* model = nullptr;
+        GtkTreeIter iter;
+        if (!gtk_tree_view_get_tooltip_context(view, &x, &y, keyboard, &model, nullptr, &iter)) return FALSE;
+        auto& workspace = *static_cast<Workspace*>(data);
+        std::string text;
+        auto* status = rowStatus(workspace, model, &iter, &text);
+        if (text.empty())
+        {
+            // Group headings in Git Changes store the relative path as their label.
+            gchar* label = nullptr;
+            gtk_tree_model_get(model, &iter, Label, &label, -1);
+            if (!label) return FALSE;
+            text = label;
+            g_free(label);
+        }
+        if (status && status->listed)
+        {
+            const auto mode = workspace.session.mode;
+            const bool staged = mode == Review::Mode::Staged ||
+                (mode == Review::Mode::Working && status->index != ' ' && status->index != '?');
+            const bool unstaged = mode == Review::Mode::Working && status->worktree != ' ' && status->worktree != '?';
+            text += "\n" + status->review.details(status->summary(), staged, unstaged);
+        }
+        gtk_tooltip_set_text(tooltip, text.c_str());
+        auto* path = gtk_tree_model_get_path(model, &iter);
+        gtk_tree_view_set_tooltip_row(view, tooltip, path);
+        gtk_tree_path_free(path);
+        return TRUE;
+    }), state);
     gtk_tree_view_append_column(tree, column);
 }
 

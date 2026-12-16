@@ -977,9 +977,10 @@ static std::wstring GitItemLabel(const FileTreeItem& item, const GitStatusMap* m
         auto it = marks->find(item.path);
         if (it != marks->end())
         {
+            const auto& mark = it->second;
             label += L"  ";
-            if (!item.isDir && !it->second.review.version.empty()) label += Wide(it->second.review.suffix()) + L"  ";
-            label += item.isDir ? L'\u2022' : it->second.kind;
+            if (item.isDir) label += mark.kind == L'!' ? L"Conflict" : L"Changes";
+            else label += Wide(mark.review.label(static_cast<char>(mark.kind)));
         }
     }
     return label;

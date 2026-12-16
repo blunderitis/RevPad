@@ -45,6 +45,14 @@ static void checkSession()
     if (files.size() != 3 || files.at(name).added != 2 || files.at(name).removed != 1 ||
         files.at(second.filename()).kind != 'D' || files.at("new.rs").kind != '?')
         throw std::runtime_error("Working tree counts or subfolder paths are wrong");
+    if (files.at(name).label('M') != "Modified" || files.at(second.filename()).label('D') != "Deleted" ||
+        files.at("new.rs").label('?') != "New" || !files.at("new.rs").details('?', false, false).starts_with("New (untracked)") ||
+        files.at(name).details('M', true, true) != "Modified (staged and unstaged changes)\n2 lines added, 1 line removed")
+        throw std::runtime_error("Expected short Git status words and detailed counts on hover");
+    if (files.at(name).details('R', true, false) != "Renamed (staged)" ||
+        Review::statusStyle('M').dark == Review::statusStyle('?').dark ||
+        Review::statusStyle('D').light == Review::statusStyle('A').light)
+        throw std::runtime_error("Expected distinct status colors and accurate rename details");
     review.select(Review::Mode::Staged);
     auto staged = review.changes(stop);
     auto diff = review.overlay(name, stop);

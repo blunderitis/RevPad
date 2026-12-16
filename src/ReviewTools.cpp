@@ -197,7 +197,7 @@ void CMainWindow::ReviewCommand(UINT id)
                 const auto& files = work.files;
                 ReviewDialog paths{L"Toggle reviewed by filename"};
                 for (const auto& [name, change] : files)
-                    paths.choices.push_back(name.wstring() + L"   " + Wide(std::string(1, change.kind) + change.suffix()));
+                    paths.choices.push_back(name.wstring() + L"   " + Wide(change.label(change.kind)));
                 if (paths.choices.empty()) throw std::runtime_error("No changed files.");
                 if (!paths.show(*this)) return;
                 auto& [name, change] = *std::next(files.begin(), paths.selected);

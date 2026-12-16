@@ -1710,7 +1710,7 @@ void CMainWindow::RefreshGitStatus()
                     {
                         mark.kind = static_cast<wchar_t>(change.kind);
                         mark.staged = session.mode == Review::Mode::Staged;
-                        mark.unstaged = !mark.staged;
+                        mark.unstaged = false;
                     }
                     mark.hidden = session.hideReviewed && change.reviewed;
                     mark.review = std::move(change);

@@ -11,14 +11,9 @@ namespace fs = std::filesystem;
 
 COLORREF GitMark::Color(bool dark) const
 {
-    switch (kind)
-    {
-        case L'!': return dark ? RGB(255, 125, 125) : RGB(166, 25, 25);
-        case L'A':
-        case L'?': return dark ? RGB(130, 210, 145) : RGB(25, 111, 57);
-        case L'R': return dark ? RGB(120, 189, 255) : RGB(27, 98, 167);
-        default:   return dark ? RGB(239, 192, 105) : RGB(133, 85, 0);
-    }
+    const auto style = Review::statusStyle(static_cast<char>(kind));
+    const auto rgb = dark ? style.dark : style.light;
+    return RGB(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
 }
 
 std::wstring GitMark::Tooltip() const
@@ -26,14 +21,8 @@ std::wstring GitMark::Tooltip() const
     if (!kind)
         return {};
     if (folder)
-        return kind == L'!' ? L"\nGit: contains conflicts" : L"\nGit: contains changes";
-    if (kind == L'?')
-        return L"\nGit: untracked";
-    if (kind == L'!')
-        return L"\nGit: conflict";
-    if (staged && unstaged)
-        return L"\nGit: staged and unstaged changes";
-    return staged ? L"\nGit: staged" : L"\nGit: unstaged";
+        return kind == L'!' ? L"\nContains conflicts" : L"\nContains changes";
+    return L"\n" + CUnicodeUtils::StdGetUnicode(review.details(static_cast<char>(kind), staged, unstaged));
 }
 
 static bool RunGit(const std::wstring& exe, const fs::path& root, std::wstring args, std::string& output,
@@ -175,13 +164,8 @@ GitStatusMap ReadGitStatus(const GitDirectories& directories, const std::atomic_
                 mark.originalPath = (root / CUnicodeUtils::StdGetUnicode(std::string(entry->original))).native();
             mark.staged = x != ' ' && x != '?';
             mark.unstaged = y != ' ';
-            if (x == 'U' || y == 'U' || (x == y && (x == 'A' || x == 'D')))
-                mark.kind = L'!';
-            else if (x == '?') mark.kind = L'?';
-            else if (x == 'R' || y == 'R') mark.kind = L'R';
-            else if (x == 'A' || y == 'A' || x == 'C') mark.kind = L'A';
-            else if (x == 'D' || y == 'D') mark.kind = L'D';
-            else mark.kind = L'M';
+            const auto kind = gitStatusKind(x, y);
+            mark.kind = kind == 'U' ? L'!' : static_cast<wchar_t>(kind);
             marks[path.native()] = mark;
             mark.originalPath.clear();
             for (path = path.parent_path(); !path.empty(); path = path.parent_path())

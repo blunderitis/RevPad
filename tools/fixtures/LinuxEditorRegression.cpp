@@ -78,6 +78,9 @@ void checkCore()
 
     using namespace std::string_view_literals;
     auto records = "R  dir/new\nfile\0old file\0 C copy\0original\0??  leading space\0"sv;
+    check(gitStatusKind('R', 'M') == 'R' && gitStatusKind('A', 'M') == 'A' && gitStatusKind('A', 'D') == 'D' &&
+          gitStatusKind('A', 'A') == 'U' && gitStatusKind('D', 'D') == 'U' && gitStatusKind('U', 'D') == 'U',
+          "Mixed staged and unstaged changes should have one consistent status");
     auto moved = nextGitStatus(records);
     auto copied = nextGitStatus(records);
     auto added = nextGitStatus(records);
@@ -1605,6 +1608,14 @@ void run(const fs::path& home)
     auto* folder = g_file_new_for_path(root.c_str());
     auto* cancel = g_cancellable_new();
     auto marks = readWorkspaceStatus(folder, cancel);
+    const auto alias = home / "nested-alias";
+    fs::create_directory_symlink(root / "nested", alias);
+    auto* linkedFolder = g_file_new_for_path(alias.c_str());
+    auto linkedMarks = readWorkspaceStatus(linkedFolder, cancel);
+    g_object_unref(linkedFolder);
+    fs::remove(alias);
+    check(linkedMarks && linkedMarks->at(alias / "module" / "pending.txt").summary() == '?',
+          "A workspace opened through a symlink lost its Git status labels");
     g_object_unref(cancel);
     g_object_unref(folder);
     check(marks && marks->at(source).worktree == 'M' && marks->at(root / "src").summary() == 'M', "Git status or folder aggregation failed");
@@ -1629,6 +1640,17 @@ void run(const fs::path& home)
     GtkTreeIter directory, changedFile;
     waitFor([&] { return hasRow("nested/module", nullptr, directory) && hasRow("pending.txt", &directory, changedFile); },
             "Git Changes did not group an untracked file by its full workspace-relative folder");
+    {
+        auto* column = gtk_tree_view_get_column(changes, 0);
+        gtk_tree_view_column_cell_set_cell_data(column, changedModel, &changedFile, FALSE, FALSE);
+        auto* cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(column));
+        gchar* label = nullptr;
+        gboolean colored = FALSE;
+        g_object_get(g_list_last(cells)->data, "text", &label, "foreground-set", &colored, nullptr);
+        check(colored && g_strcmp0(label, "New") == 0, "Untracked files should have a colored New label");
+        g_free(label);
+        g_list_free(cells);
+    }
     check(!hasRow(".editorconfig", nullptr, changedFile), "Git Changes included an unchanged tracked file");
     {
         auto src = home / "functions";
