@@ -24,14 +24,16 @@ inline std::string testAtCaret(Scintilla::ScintillaCall& editor, const fs::path&
         if (text.find(rust ? "fn" : "func") == text.npos) continue;
         std::smatch match;
         if (!std::regex_search(text, match, rust ? rustTest : goTest)) continue;
-        const auto open = text.find('{', static_cast<size_t>(match.position(1)));
-        if (open == text.npos) return {};
-        const auto end = editor.BraceMatch(editor.PositionFromLine(line) + static_cast<Scintilla::Position>(open), 0);
+        const auto start = editor.PositionFromLine(line) + static_cast<Scintilla::Position>(match.position(1));
+        const auto header = editor.StringOfRange({start, (std::min)(start + maxDeclarationBytes, editor.Length())});
+        const auto open = header.find_first_of(";{}");
+        if (open == header.npos || header[open] != '{') return {};
+        const auto end = editor.BraceMatch(start + static_cast<Scintilla::Position>(open), 0);
         if (end < 0 || editor.LineFromPosition(end) < caretLine) return {};
         if (!rust)
         {
             // TestMain(m *testing.M) is the package harness, not a test.
-            if (match[1] == "TestMain" && text.find(".M") < open) return {};
+            if (match[1] == "TestMain" && header.find(".M") < open) return {};
             return match[1].str();
         }
         if (std::regex_search(match.prefix().str() + match[0].str(), attribute)) return match[1].str();

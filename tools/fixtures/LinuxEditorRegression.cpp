@@ -1732,10 +1732,10 @@ void run(const fs::path& home)
         auto src = home / "functions";
         fs::create_directories(src);
         git(src, {"init", "-q"});
-        std::ofstream(src / "foo.cpp") << "int foo() {\n return 1;\n}\nint keep() { return 3; }\n";
+        std::ofstream(src / "foo.cpp") << "int foo()\n{\n return 1;\n}\nint keep() { return 3; }\n";
         git(src, {"add", "."});
         git(src, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base"});
-        std::ofstream(src / "foo.cpp") << "int foo() {\n return 2;\n}\nint keep() { return 3; }\n";
+        std::ofstream(src / "foo.cpp") << "int foo()\n{\n return 2;\n}\nint keep() { return 3; }\n";
         std::ofstream(src / "bar.rs") << "pub fn bar() {}\n";
         std::ofstream(src / "baz.go") << "package baz\nfunc Baz() {}\n";
         Review::Session review(src, home);
@@ -1762,11 +1762,25 @@ void run(const fs::path& home)
         check(signatures[3].line == 0 && signatures[3].after.empty() &&
               signatures[4].label.ends_with("Server.Start") && signatures[5].before.empty(),
               "Removed or added functions or Go receiver names are wrong");
+        auto wrapped = Review::changedSignatures({
+            {"format.cpp", "int width(int n) { return n; }\n", "int width(\n int n\n)\n{\n return n;\n}\n"},
+            {"query.cpp", "int query(int n)\r\n{\r\n}\r\nvoid load(int n,\r\n bool x);\r\n",
+                          "long query(int n)\r\n{\r\n}\r\nvoid load(long n,\r\n bool x);\r\n"},
+            {"lib.rs", "pub fn resize(\n n: u8,\n) -> i32 { 0 }\n", "pub fn resize(\n n: u16,\n) -> i32 { 0 }\n"},
+            {"service.go", "func Limit(\n n int,\n) int { return n }\n", "func Limit(\n n int64,\n) int64 { return n }\n"}
+        }, scratch, [](const fs::path& file) { return functionDefinition(languageForFile(file.filename().string())); });
+        check(wrapped.size() == 4 && wrapped[0].line == 4 && wrapped[0].after == "void load(long n, bool x)" &&
+              wrapped[1].line == 1 && wrapped[1].after == "long query(int n)" &&
+              wrapped[2].after.find("u16") != std::string::npos && wrapped[3].after.find("int64") != std::string::npos,
+              "Wrapped signatures lost a parameter, a separate opening brace or an original line number");
         scratch.SetText("#[tokio::test]\nasync fn selects_this() {\n  assert!(true);\n}\nfn helper() {}\n");
         scratch.GotoLine(2);
         check(Review::testAtCaret(scratch, "src/lib.rs") == "selects_this", "Lost the enclosing Rust test");
         scratch.GotoLine(4);
         check(Review::testAtCaret(scratch, "src/lib.rs").empty(), "Regular Rust function selected as a test");
+        scratch.SetText("#[test]\nfn split()\n{\n  assert!(true);\n}\n");
+        scratch.GotoLine(3);
+        check(Review::testAtCaret(scratch, "src/lib.rs") == "split", "Missed a test with an opening brace on the next line");
         scratch.SetText("func TestSelect(t *testing.T) {\n  t.Log(1)\n}\nfunc TestMain(m *testing.M) {}\n");
         scratch.GotoLine(1);
         check(Review::testAtCaret(scratch, "sample_test.go") == "TestSelect" &&

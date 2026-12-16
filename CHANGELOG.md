@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8. Search for a type or function name on either side of the selected Git comparison.
+- Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8, including declarations split across lines. Search for a type or function name on either side of the selected Git comparison.
 - Use F12, Alt+F12, and Shift+F12 for definitions, previews, and references in Rust and Go with the optional rust-analyzer and gopls language servers.
 - Run the Rust or Go test under the caret with Alt+Shift+F7. RevPad checks that the selected test ran and reports skipped or ambiguous tests.
 - Select a Git comparison from Review Tools, including staged changes, the previous commit, a branch point with main, a commit or ref, and a local checkpoint that survives commits.

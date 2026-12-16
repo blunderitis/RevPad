@@ -57,7 +57,7 @@ bool safe(const fs::path& path)
 std::string read(const fs::path& path, size_t limit = GitOverlayMaxBytes)
 {
     const auto size = fs::file_size(path);
-    if (size > limit) throw std::runtime_error("File is too large for review: " + utf8(path));
+    if (size > limit) throw std::length_error("File is too large for review: " + utf8(path));
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot read review file.");
     std::string bytes(static_cast<size_t>(size), '\0');
@@ -530,10 +530,7 @@ std::vector<SignatureSource> Session::signatureSources(const std::atomic_bool& s
     for (const auto& [file, change] : changes(stop, false))
     {
         if (stop) throw std::runtime_error("Cancelled");
-        const auto ext = file.extension();
-        if (ext != ".c" && ext != ".C" && ext != ".cpp" && ext != ".cc" && ext != ".cxx" &&
-            ext != ".h" && ext != ".hh" && ext != ".hpp" && ext != ".hxx" && ext != ".ipp" &&
-            ext != ".rs" && ext != ".go") continue;
+        if (!supportsSignatures(file)) continue;
         const auto path = root / file;
         if (mode != Mode::Staged && change.kind != 'D' &&
             (!fs::is_regular_file(fs::symlink_status(path)) || fs::file_size(path) > GitOverlayMaxBytes)) continue;

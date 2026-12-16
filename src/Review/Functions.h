@@ -29,6 +29,61 @@ inline std::string reviewPattern(const fs::path& file, std::string pattern, bool
     return pattern;
 }
 
+// Scintilla searches one line at a time. Join wrapped argument lists and
+// opening braces in the scratch copy. Keep byte offsets intact for BraceMatch
+// and translate back to the original line numbers for navigation.
+class ReviewLines
+{
+    std::vector<size_t> joined;
+    Scintilla::ScintillaCall& editor;
+
+public:
+    ReviewLines(Scintilla::ScintillaCall& scratch, const fs::path& file, std::string text) : editor(scratch)
+    {
+        if (supportsSignatures(file))
+        {
+            int depth = 0;
+            size_t start = 0, header = 0;
+            // Do not turn an unmatched parenthesis into a whole-file regex.
+            constexpr size_t maxWrappedBytes = 4096;
+            for (size_t i = 0; i < text.size(); ++i)
+            {
+                if (text[i] == '(') ++depth;
+                if (text[i] == ')' && depth) --depth;
+                if (text[i] == ';' || text[i] == '{' || text[i] == '}') depth = 0;
+                if (text[i] != '\r' && text[i] != '\n') continue;
+                const auto end = i;
+                if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+                const std::string_view line(text.data() + start, end - start);
+                const auto begin = line.find_first_not_of(" \t");
+                const auto next = text.find_first_not_of(" \t", i + 1);
+                const bool brace = next < text.size() && text[next] == '{' && line.find(')') != line.npos;
+                const bool directive = begin != line.npos && (line[begin] == '#' || line[begin] == '/');
+                if ((depth || brace) && !directive && i - header < maxWrappedBytes)
+                {
+                    joined.push_back(end);
+                    text[end] = ' ';
+                    text[i] = ' ';
+                }
+                else
+                {
+                    depth = 0;
+                    header = i + 1;
+                }
+                start = i + 1;
+            }
+        }
+        editor.SetText(text.c_str());
+        editor.SetStatus(Scintilla::Status::Ok);
+    }
+
+    int number(Scintilla::Position pos) const
+    {
+        auto extra = std::lower_bound(joined.begin(), joined.end(), static_cast<size_t>(pos)) - joined.begin();
+        return static_cast<int>(editor.LineFromPosition(pos) + extra + 1);
+    }
+};
+
 inline std::string signatureName(const fs::path& file, const std::string& declaration, std::string name)
 {
     if (file.extension() == ".rs")
@@ -84,14 +139,21 @@ std::vector<Function> changedSignatures(const std::vector<SignatureSource>& sour
         auto collect = [&](const std::string& text) {
             Groups groups;
             if (text.empty()) return groups;
-            scratch.SetText(text.c_str());
-            scratch.SetStatus(Scintilla::Status::Ok);
+            ReviewLines lines(scratch, source.file, text);
             FunctionSignature::ForEach(scratch, pattern, {}, [&](auto pos, std::string name, std::string declaration) {
                 if (declaration.ends_with(';')) declaration.pop_back();
                 FunctionSignature::Trim(declaration);
+                // Line breaks just inside the argument list become spaces.
+                // Keep reformatting alone out of the comparison.
+                const auto close = declaration.rfind(')');
+                if (close != declaration.npos && close && declaration[close - 1] == ' ')
+                    declaration.erase(close - 1, 1);
+                const auto open = declaration.find('(');
+                if (open != declaration.npos && declaration[open + 1] == ' ')
+                    declaration.erase(open + 1, 1);
                 auto key = signatureName(source.file, declaration, std::move(name));
                 if (!key.empty())
-                    groups[key].push_back({std::move(declaration), static_cast<int>(scratch.LineFromPosition(pos) + 1)});
+                    groups[key].push_back({std::move(declaration), lines.number(pos)});
             }, true);
             return groups;
         };
@@ -144,17 +206,16 @@ std::vector<Function> changedFunctions(const Session& session, const Ranges& cha
         std::string body{std::istreambuf_iterator<char>(input), {}};
         if (body.empty() || body.find('\0') != body.npos) continue;
         if (ranges.empty()) continue;
-        scratch.SetText(body.c_str());
-        scratch.SetStatus(Scintilla::Status::Ok);
+        ReviewLines lines(scratch, file, body);
         FunctionSignature::ForEach(scratch, pattern, trim, [&](auto pos, std::string, std::string label) {
-            auto first = scratch.LineFromPosition(pos);
+            auto first = lines.number(pos);
             auto brace = body.find('{', static_cast<size_t>(pos));
             auto end = brace == body.npos ? -1 : scratch.BraceMatch(static_cast<Scintilla::Position>(brace), 0);
-            auto last = end < 0 ? first : scratch.LineFromPosition(end);
+            auto last = end < 0 ? first : lines.number(end);
             for (const auto& [from, to] : ranges)
-                if (from <= last + 1 && to >= first + 1)
+                if (from <= last && to >= first)
                 {
-                    result.push_back({file, static_cast<int>(first + 1), std::move(label), {}, {}});
+                    result.push_back({file, first, std::move(label), {}, {}});
                     break;
                 }
         });

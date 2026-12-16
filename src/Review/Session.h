@@ -26,6 +26,13 @@ struct Change
     std::string label(char status) const;
     std::string details(char status, bool staged, bool unstaged) const;
 };
+inline bool supportsSignatures(const fs::path& file)
+{
+    const auto ext = file.extension();
+    return ext == ".c" || ext == ".C" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" ||
+           ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx" || ext == ".ipp" ||
+           ext == ".rs" || ext == ".go";
+}
 struct SignatureSource
 {
     fs::path file;
