@@ -1,6 +1,7 @@
 #include "Scanner.h"
 #include "ScannerPlatform.h"
 #include "Session.h"
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -113,6 +114,16 @@ static void checkSession()
     save(folder / "followup.go", "package edited\n");
     if (!reopened.changes(stop).at("followup.go").outdated)
         throw std::runtime_error("A new edit did not reopen a reviewed file");
+
+    const auto large = folder / "large.dat";
+    save(large, "");
+    fs::resize_file(large, GitOverlayMaxBytes + 1);
+    reopened.mark(large.filename(), reopened.changes(stop).at(large.filename()), true);
+    if (!reopened.changes(stop).at(large.filename()).reviewed)
+        throw std::runtime_error("Unchanged large file lost review progress");
+    fs::last_write_time(large, fs::last_write_time(large) + std::chrono::seconds(5));
+    if (!reopened.changes(stop).at(large.filename()).outdated)
+        throw std::runtime_error("A changed timestamp did not reopen a large file");
 }
 
 #ifdef _WIN32

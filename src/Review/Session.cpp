@@ -121,8 +121,13 @@ std::string fileVersion(const fs::path& file, bool exact = false)
 {
     if (fs::is_symlink(file)) return fingerprint(utf8(fs::read_symlink(file)));
     if (!fs::is_regular_file(file)) return "-";
-    if (fs::file_size(file) > (exact ? checkpointFileLimit : GitOverlayMaxBytes))
-        return std::to_string(fs::file_size(file)) + "/" + std::to_string(fs::last_write_time(file).time_since_epoch().count());
+    const auto size = fs::file_size(file);
+    if (size > (exact ? checkpointFileLimit : GitOverlayMaxBytes))
+    {
+        // Apple libc++ uses a wider file clock than std::to_string accepts.
+        const auto ticks = fs::last_write_time(file).time_since_epoch().count();
+        return std::to_string(size) + "/" + std::to_string(static_cast<long long>(ticks));
+    }
     return fingerprint(read(file, checkpointFileLimit));
 }
 }

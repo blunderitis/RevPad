@@ -14,9 +14,11 @@ To check access from the resumed session, run `gh api user --jq .login` and `gh 
 
 When the user says `prep git`, `git prepare`, or makes an equivalent request, create a Windows batch file named `update-git.bat` in the repository root. Before preparing the script, review the full repository status, including staged changes, unstaged changes, and all non-ignored untracked files. Unless the user specifies a narrower scope, include every addition, modification, and deletion, including changes made by the user. Stage them from the repository root with `git add -A -- .`, commit them with a message describing the full change set, and push to `origin/main`. Follow any branch, remote, commit message, or scope the user specifies. The script should stop if a Git command fails. Run the prepared batch file immediately as part of the same request unless the user explicitly asks for preparation only. Report the result.
 
-## Release retention
+## Release numbering and retention
 
-For every new release, increment the minor version by one from the latest RevPad release (v1.1 to v1.2, v1.9 to v1.10). Use that version consistently for the tag, application, installers, update manifest, and release notes.
+Use the latest published RevPad release as the starting point for each new version. The minor number is always a single digit from 0 to 9. Increment it by one until it reaches 9. After `.9`, increment the major number and reset the minor number to 0. For example, `v1.8` → `v1.9` → `v2.0` → `v2.1`, and `v2.9` → `v3.0`.
+
+Use the same version for the tag, application, installers, update manifest, website, and release notes. For example, `v2.0` uses `2.0` in package names and `2.0.0.0` in four-part version fields.
 
 Record user-facing changes in the Unreleased section of CHANGELOG.md. When preparing a release, rename that section to the exact tag (for example, `## v1.2`), add a fresh Unreleased section above it, and keep earlier entries. On the GitHub release page, wrap the tagged changeset in a Markdown-compatible `<details>` block with `<summary>Changeset</summary>`. Omit the `open` attribute so the changeset starts collapsed. Leave blank lines around the Markdown inside the block and keep draft coordination information outside it. For releases bundling Cppcheck, credit the Cppcheck team in that section and link the exact upstream source revision and the RevPad build script at the release tag.
 
@@ -36,7 +38,7 @@ The following phrases are release commands. Linux or Windows can coordinate the 
 
 ### Linux or Windows — `start a release bump coordination`
 
-1. Fetch main and tags and check the latest published release and existing drafts. Resume a started bump on retry. For a new bump, choose the next minor version using the retention rules above. Make sure the intended changes for all three ports are merged into main.
+1. Fetch main and tags and check the latest published release and existing drafts. Resume a started bump on retry. For a new bump, apply the release numbering rule above, including the rollover after `.9`. Make sure the intended changes for all three ports are merged into main.
 2. Update the app versions, installers, update manifest, and tagged changelog section together. Check the release workflow and packaging scripts for stale hardcoded tags, filenames, or version checks. Commit and push the release preparation to main before tagging. Push one tag at that exact commit. Preserve existing tags on retries.
 3. Use a single tag-triggered coordinator job to create the GitHub draft with the tagged changelog notes. In its body add a temporary section headed `Release coordination` with the full tagged commit SHA and the exact expected asset filenames by platform and architecture. This marks the started bump. On retry, reuse the tag and draft, including after a partial upload. Report the draft URL as soon as the other ports can start.
 4. Monitor the tag-triggered Windows release job through verification and upload. It builds from the tag using `create-release.bat --package-only` at the default solution output paths. Test the Windows packages, verify their versions, and attach the expected installers and portable ZIPs to the draft. A successful CI job on the exact tag can fulfill this step. Leave the draft open for the other ports.
