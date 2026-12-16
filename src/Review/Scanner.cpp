@@ -1,4 +1,5 @@
 #include "Scanner.h"
+#include "Session.h"
 #include "ProjectTools.h"
 #include "ScannerPlatform.h"
 #include <climits>
@@ -41,13 +42,13 @@ void load(tinyxml2::XMLDocument& xml, const fs::path& path)
     if (xml.Parse(bytes.data(), bytes.size()) != XML_SUCCESS)
         throw std::runtime_error("Incomplete Cppcheck XML");
 }
-using Ranges = std::map<fs::path, std::vector<std::pair<int, int>>>;
+using Review::Ranges;
 std::wstring lower(std::wstring s)
 {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return std::towlower(c); });
     return s;
 }
-std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, const std::atomic_bool& stop, bool& inGit, Ranges& edits)
+std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, const std::atomic_bool& stop, bool& inGit, Ranges& edits, const Review::Session* session)
 {
     auto gitPath = gitExecutable();
     auto git = [&](std::vector<fs::path> args) {
@@ -65,58 +66,14 @@ std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, con
     };
     if (inGit)
     {
-        const bool unborn = git({"rev-parse", "--verify", "HEAD"}).code != 0;
-        for (bool untracked : {false, true})
-        {
-            auto result = (untracked ? git({"ls-files", "--others", "--exclude-standard", "-z", "--", "."}) : git({"ls-files", "--cached", "-z", "--", "."}));
-            if (result.code)
-                throw std::runtime_error("Git file listing failed");
-            std::istringstream input(result.output);
-            std::string        name;
-            while (!stop && std::getline(input, name, '\0'))
-            {
-                auto f = pathFromUtf8(name);
-                add(f);
-                if (untracked || unborn)
-                    edits[f].emplace_back(1, INT_MAX);
-            }
-        }
-        if (!unborn)
-        {
-            auto result = git({"diff", "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-                               "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "HEAD", "--", "."});
-            if (result.code)
-                throw std::runtime_error("Git diff failed");
-            std::istringstream input(result.output);
-            std::string        line;
-            fs::path           f;
-            while (!stop && std::getline(input, line))
-            {
-                if (line.starts_with("diff --git "))
-                    f.clear();
-                else if (f.empty() && line.starts_with("+++ b/"))
-                {
-                    line.erase(line.find_last_not_of("\r\t") + 1);
-                    f = pathFromUtf8(line.substr(6));
-                }
-                else if (!f.empty() && line.starts_with("@@ "))
-                {
-                    const auto plus = line.find(" +");
-                    if (plus == line.npos)
-                        continue;
-                    const auto end = line.data() + line.size();
-                    int first, count = 1;
-                    auto parsed = std::from_chars(line.data() + plus + 2, end, first);
-                    if (parsed.ec != std::errc{} || parsed.ptr == end || first < 0)
-                        continue;
-                    if (*parsed.ptr == ',')
-                        parsed = std::from_chars(parsed.ptr + 1, end, count);
-                    if (parsed.ec == std::errc{} && parsed.ptr != end && *parsed.ptr == ' ' &&
-                        count >= 0 && (count == 0 || count - 1 <= INT_MAX - first))
-                        edits[f].emplace_back(first, first + std::max(0, count - 1));
-                }
-            }
-        }
+        auto result = git({"ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."});
+        if (result.code) throw std::runtime_error("Git file listing failed");
+        std::istringstream input(std::move(result.output));
+        std::string name;
+        while (!stop && std::getline(input, name, '\0')) add(pathFromUtf8(name));
+        Review::Session working;
+        working.root = root;
+        edits = (session && !session->root.empty() ? *session : working).ranges(stop);
     }
     else
     {
@@ -287,11 +244,11 @@ struct Analysis
     }
 };
 } // namespace
-std::wstring Scan(const fs::path& root, const fs::path& engine, const std::atomic_bool& stop, bool& inGit, const Report& report, const Status& status)
+std::wstring Scan(const fs::path& root, const fs::path& engine, const std::atomic_bool& stop, bool& inGit, const Report& report, const Status& status, const Review::Session* session)
 {
     TempDirectory temp;
     Ranges edits;
-    auto   all   = files(root, temp, stop, inGit, edits);
+    auto   all   = files(root, temp, stop, inGit, edits, session);
     std::set<fs::path> projects;
     std::erase_if(all, [&](const fs::path& file) {
         if (file.extension() != ".rs" && file.extension() != ".go") return false;

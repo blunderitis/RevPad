@@ -41,6 +41,8 @@ struct Workspace
     GCancellable* cancel{g_cancellable_new()};
     GCancellable* gitCancel{};
     WorkspaceStatus marks;
+    Review::Session session;
+    GtkWidget* comparison{};
     GtkTreeView* changes{};
     GtkStack* modes{};
     GtkWidget* headers{};
@@ -94,9 +96,13 @@ void updateChanges(Workspace& state)
     GtkTreeIter selectedRow;
     bool restoreSelection = false;
     std::map<std::string, GtkTreeIter> groups;
+    int total = 0, reviewed = 0;
     for (const auto& [path, status] : state.marks)
     {
         if (!status.listed) continue;
+        ++total;
+        if (status.review.reviewed) ++reviewed;
+        if (state.session.hideReviewed && status.review.reviewed) continue;
         auto* file = g_file_new_for_path(path.c_str());
         auto* relative = g_file_get_relative_path(state.root, file);
         if (relative)
@@ -126,6 +132,9 @@ void updateChanges(Workspace& state)
         }
         g_object_unref(file);
     }
+    auto caption = state.session.label() + "  " + std::to_string(reviewed) + "/" + std::to_string(total) +
+        (state.session.hideReviewed ? "  filtered" : "") + "  ▾";
+    gtk_button_set_label(GTK_BUTTON(state.comparison), caption.c_str());
     g_clear_object(&selection);
     for (auto& [name, group] : groups)
     {
@@ -142,7 +151,7 @@ void updateChanges(Workspace& state)
     if (!gtk_tree_model_get_iter_first(model, &row))
     {
         const char* message = !state.statusReady ? "Checking Git status…" :
-            state.statusAvailable ? "No Git changes" : "Git status unavailable";
+            total ? "All changes reviewed" : state.statusAvailable ? "No Git changes" : "Git status unavailable";
         gtk_tree_store_insert_with_values(store, &row, nullptr, -1, Label, message, -1);
     }
 }
@@ -173,9 +182,10 @@ void startStatus(Workspace& state)
         updateChanges(state);
         gtk_widget_queue_draw(GTK_WIDGET(state.tree));
     }, &state);
-    g_task_run_in_thread(task, +[](GTask* task, gpointer source, gpointer, GCancellable* cancel) {
+    g_task_set_task_data(task, new Review::Session(state.session), [](gpointer p) { delete static_cast<Review::Session*>(p); });
+    g_task_run_in_thread(task, +[](GTask* task, gpointer source, gpointer data, GCancellable* cancel) {
         using Result = std::optional<WorkspaceStatus>;
-        auto* marks = new Result(readWorkspaceStatus(G_FILE(source), cancel));
+        auto* marks = new Result(readWorkspaceStatus(G_FILE(source), cancel, static_cast<Review::Session*>(data)));
         g_task_return_pointer(task, marks, [](gpointer data) { delete static_cast<Result*>(data); });
     });
     g_object_unref(task);
@@ -468,6 +478,8 @@ void configureTree(GtkTreeView* tree, Workspace* state)
         std::string text;
         if (mark != workspace.marks.end())
         {
+            if (model == gtk_tree_view_get_model(workspace.changes) && mark->second.listed)
+                text = mark->second.review.suffix() + "  ";
             if (mark->second.index != ' ') text += mark->second.index;
             if (mark->second.worktree != ' ' && mark->second.worktree != '?') text += mark->second.worktree;
         }
@@ -580,6 +592,16 @@ GtkWidget* createWorkspace(GtkApplication* app, OpenWorkspaceFile open)
     state->contents = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
     gtk_box_pack_start(GTK_BOX(pane), state->contents, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(state->contents), switcher, FALSE, FALSE, 0);
+    auto* controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    state->comparison = gtk_button_new();
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(state->comparison), "win.review-tools");
+    gtk_widget_set_tooltip_text(state->comparison, "Review tools and comparison · reviewed / changed files");
+    gtk_box_pack_start(GTK_BOX(controls), state->comparison, TRUE, TRUE, 0);
+    auto* mark = gtk_button_new_with_label("✓");
+    gtk_widget_set_tooltip_text(mark, "Mark reviewed and advance, or reopen a reviewed file (Ctrl+F9)");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(mark), "win.mark-reviewed");
+    gtk_box_pack_start(GTK_BOX(controls), mark, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(state->contents), controls, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(state->contents), GTK_WIDGET(state->modes), TRUE, TRUE, 0);
     auto addMode = [&](GtkTreeView* view, const char* name, const char* title) {
         auto* scroll = gtk_scrolled_window_new(nullptr, nullptr);
@@ -641,6 +663,11 @@ void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember)
     state.cancel = g_cancellable_new();
     g_clear_object(&state.reveal);
     g_set_object(&state.root, directory);
+    auto* local = g_file_get_path(directory);
+    state.session = local ? Review::Session(local, std::filesystem::path(g_get_user_config_dir()) / "revpad") : Review::Session{};
+    g_free(local);
+    auto* frame = gtk_widget_get_toplevel(pane);
+    if (G_IS_ACTION_GROUP(frame)) g_action_group_activate_action(G_ACTION_GROUP(frame), "review-refresh", nullptr);
     state.watches.clear();
     state.marks.clear();
     gtk_stack_set_visible_child_name(state.modes, "all");
@@ -679,6 +706,59 @@ void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember)
     gtk_widget_show(pane);
 }
 
+Review::Session& workspaceReview(GtkWidget* pane)
+{
+    return static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"))->session;
+}
+
+void applyWorkspaceReview(GtkWidget* pane)
+{
+    auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+    state.chooseModeOnOpen = false;
+    gtk_stack_set_visible_child_name(state.modes, "changes");
+    state.statusReady = false;
+    updateChanges(state);
+    startStatus(state);
+    g_action_group_activate_action(G_ACTION_GROUP(gtk_widget_get_toplevel(pane)), "review-refresh", nullptr);
+}
+
+void markWorkspaceReviewed(GtkWidget* pane, const std::filesystem::path& path)
+{
+    auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+    auto it = state.marks.find(path.string());
+    if (!state.statusReady || it == state.marks.end() || !it->second.listed)
+        throw std::runtime_error("Open a changed file in this workspace first.");
+    auto& change = it->second.review;
+    auto& session = state.session;
+    session.mark(path.lexically_relative(session.root), change, !change.reviewed);
+    change.reviewed = !change.reviewed;
+    change.outdated = false;
+    std::string next;
+    if (change.reviewed)
+    {
+        auto cursor = it;
+        while (true)
+        {
+            if (++cursor == state.marks.end()) cursor = state.marks.begin();
+            if (cursor == it) break;
+            if (cursor->second.listed && !cursor->second.review.reviewed &&
+                g_file_test(cursor->first.c_str(), G_FILE_TEST_IS_REGULAR))
+            {
+                next = cursor->first;
+                break;
+            }
+        }
+    }
+    updateChanges(state);
+    startStatus(state);
+    if (!next.empty())
+    {
+        auto* file = g_file_new_for_path(next.c_str());
+        state.open(state.app, file);
+        g_object_unref(file);
+    }
+}
+
 void pollWorkspaceStatus(GtkWidget* pane)
 {
     auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
@@ -697,6 +777,7 @@ void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous)
 {
     auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
     auto* model = gtk_tree_view_get_model(state.changes);
+    if (!model) return;
     struct FileRows
     {
         GFile* current;

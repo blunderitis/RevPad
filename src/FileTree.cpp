@@ -16,6 +16,7 @@
 //
 
 #include "stdafx.h"
+#include "Review/Scanner.h"
 #include "FileTree.h"
 #include "ChangedFileNavigation.h"
 #include "RevPadUI.h"
@@ -977,6 +978,7 @@ static std::wstring GitItemLabel(const FileTreeItem& item, const GitStatusMap* m
         if (it != marks->end())
         {
             label += L"  ";
+            if (!item.isDir && !it->second.review.version.empty()) label += Wide(it->second.review.suffix()) + L"  ";
             label += item.isDir ? L'\u2022' : it->second.kind;
         }
     }
@@ -988,7 +990,7 @@ std::vector<std::wstring> CFileTree::ChangedFilePaths() const
     std::vector<std::wstring> paths;
     if (gitMarks && !m_path.empty())
         for (const auto& [path, mark] : *gitMarks)
-            if (!mark.folder && PathIsChild(m_path, path))
+            if (!mark.folder && !mark.hidden && PathIsChild(m_path, path))
                 paths.push_back(path);
     return paths;
 }

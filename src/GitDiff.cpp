@@ -221,6 +221,13 @@ GitOverlay CompareGitText(const std::shared_ptr<const std::string>& baseline, co
         const int removed = edit.oldEnd - edit.oldStart, inserted = edit.newEnd - edit.newStart;
         const int paired = (std::min)(removed, inserted);
         GitHunk   hunk{(std::min)(edit.newStart, static_cast<int>(offsets.size()) - 1), paired, inserted - paired, {}};
+        auto offset = [&](int line) {
+            return line < static_cast<int>(offsets.size()) ? offsets[line] : static_cast<int>(buffer.size());
+        };
+        hunk.start = offset(edit.newStart);
+        hunk.end = offset(edit.newEnd);
+        for (int i = edit.oldStart; i < edit.oldEnd; ++i)
+            hunk.original.append(oldLines[i]);
         for (int i = 0; i < paired; ++i)
         {
             if (stopping)
@@ -262,4 +269,50 @@ int GitOverlay::adjacentLine(intptr_t current, bool forward) const
                 return it->line;
     }
     return -1;
+}
+
+const GitHunk* GitOverlay::at(int line) const
+{
+    for (const auto& hunk : hunks)
+        if (line == hunk.deletionLine || (line >= hunk.line && line < hunk.line + hunk.modified + hunk.added))
+            return &hunk;
+    return nullptr;
+}
+
+GitOverlay CompareReviewText(const std::string& baseline, const std::optional<std::string>& staged,
+                             const std::string& buffer, const std::atomic_bool& stop)
+{
+    if (baseline.find('\0') != baseline.npos || (staged && staged->find('\0') != staged->npos)) return {};
+    auto base = std::make_shared<const std::string>(baseline);
+    if (!staged || NormalizeGitText(*staged) == NormalizeGitText(buffer))
+        return CompareGitText(base, buffer, stop);
+
+    // Keep an index-only diff aligned with the editor when there are
+    // additional unstaged edits. Never apply index byte ranges to the buffer.
+    auto index = NormalizeGitText(*staged);
+    auto result = CompareGitText(base, index, stop);
+    if (result.hunks.empty() || buffer.size() > GitOverlayMaxBytes) return {};
+    std::vector<int> offsets;
+    const auto work = NormalizeGitText(buffer, &offsets);
+    if (offsets.size() > GitOverlayMaxLines) return {};
+    const auto edits = Changes(Lines(index), Lines(work), stop);
+    const int last = static_cast<int>(offsets.size()) - 1;
+    auto project = [&](int line) {
+        int delta = 0;
+        for (auto edit : edits)
+        {
+            if (line < edit.oldStart) break;
+            if (line < edit.oldEnd) return (std::min)(edit.newStart, last);
+            delta = edit.newEnd - edit.oldEnd;
+        }
+        return (std::min)(line + delta, last);
+    };
+    for (auto& hunk : result.hunks)
+    {
+        hunk.line = project(hunk.line);
+        if (hunk.deletionLine >= 0) hunk.deletionLine = project(hunk.deletionLine);
+        hunk.spans.clear();
+        hunk.start = hunk.end = -1;
+    }
+    return result;
 }

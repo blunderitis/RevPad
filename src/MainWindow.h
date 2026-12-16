@@ -21,6 +21,7 @@
 #include "SmartHandle.h"
 #include <map>
 #include "GitOverlay.h"
+#include "Review/Session.h"
 #include "DeletedCodePreview.h"
 #include "DraftFile.h"
 #include <set>
@@ -104,6 +105,7 @@ public:
     void         ElevatedSave(const std::wstring& path, const std::wstring& savePath, long line);
     void         SetInsertionIndex(int index) { m_insertionIndex = index; }
     std::wstring GetNewTabName();
+    const Review::Session& ReviewSession() const { return m_review; }
     void         ShowFileTree(bool bShow);
     bool         IsFileTreeShown() const { return m_fileTreeVisible; }
     std::wstring GetFileTreePath() const { return m_fileTree.GetPath(); }
@@ -225,6 +227,18 @@ private:
 private:
     CRichStatusBar                                 m_statusBar;
     void RefreshGitStatus();
+    void SetReviewWorkspace(const std::wstring& path);
+    void ReviewCommand(UINT id);
+    void ReviewCaption();
+    void StartBlame(int line);
+    void EndBlame();
+    Review::Session m_review;
+    HWND m_reviewButton{}, m_markReviewedButton{};
+    unsigned m_reviewVersion = 0, m_gitJobVersion = 0;
+    std::shared_ptr<std::atomic_bool> m_hoverStop;
+    std::future<std::string> m_hoverJob;
+    int m_hoverLine = -1;
+    bool m_showingBlame = false;
     std::atomic_bool          m_gitStopping{false};
     std::future<GitStatusMap> m_gitJob;
     void RefreshGitOverlay();

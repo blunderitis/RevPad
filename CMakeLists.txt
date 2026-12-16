@@ -172,6 +172,7 @@ add_library(revpad_app STATIC
     ext/tinyexpr/tinyexpr.c
     src/gtk/Completion.cpp
     src/gtk/ScannerLinux.cpp
+    src/Review/Session.cpp
     src/Review/ProjectTools.cpp
     src/Review/Scanner.cpp
     src/GitDiff.cpp

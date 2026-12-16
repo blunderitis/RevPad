@@ -49,7 +49,7 @@ bool hasTrackedWorkspaceChanges(GFile* folder, GCancellable* cancel)
     return result && !result->empty();
 }
 
-std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* cancel)
+std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* cancel, const Review::Session* session)
 {
     auto* name = g_file_get_path(folder);
     if (!name)
@@ -90,5 +90,30 @@ std::optional<WorkspaceStatus> readWorkspaceStatus(GFile* folder, GCancellable* 
         if (entry->renamed())
             add(entry->original, {'D', ' '}, false);
     }
+    if (!session) return result;
+    std::atomic_bool stop{false};
+    auto handler = g_cancellable_connect(cancel, G_CALLBACK(+[](GCancellable*, gpointer data) {
+        *static_cast<std::atomic_bool*>(data) = true;
+    }), &stop, nullptr);
+    try
+    {
+        const auto files = session->changes(stop);
+        if (session->mode != Review::Mode::Working) result.clear();
+        for (const auto& [relative, change] : files)
+        {
+            auto path = directory / relative;
+            if (session->mode != Review::Mode::Working)
+                add(path.lexically_relative(*root).string(), {change.kind, ' '}, true);
+            auto it = result.find(path.string());
+            if (it != result.end() && it->second.listed) it->second.review = change;
+        }
+    }
+    catch (const std::exception&)
+    {
+        if (handler) g_cancellable_disconnect(cancel, handler);
+        if (session->mode != Review::Mode::Working) return {};
+        return result;
+    }
+    if (handler) g_cancellable_disconnect(cancel, handler);
     return result;
 }

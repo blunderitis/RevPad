@@ -2,6 +2,7 @@
 #include "ScannerPlatform.h"
 #include <algorithm>
 #include <charconv>
+#include <fstream>
 #include <string_view>
 
 namespace fs = std::filesystem;
@@ -24,6 +25,8 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
     if (node != text.npos && text[node] == '>') text.remove_prefix(node + 1);
     for (std::string_view prefix : {"vet: ", "CMake Error at ", "CMake Warning at "})
         if (text.starts_with(prefix)) text.remove_prefix(prefix.size());
+    constexpr std::string_view panic = "panicked at ";
+    if (auto pos = text.find(panic); pos != text.npos) text.remove_prefix(pos + panic.size());
     // file:line[:column], or MSVC's file(line[,column]). Skip drive letters and
     // parentheses in filenames. Only real files become navigation targets.
     for (auto pos = text.find_first_of(":("); pos != text.npos; pos = text.find_first_of(":(", pos + 1))
@@ -109,19 +112,19 @@ bool cSource(const fs::path& p)
     return e == ".c" || e == ".cc" || e == ".cpp" || e == ".cxx" || e == ".C";
 }
 
-std::vector<Command> buildCommands(const fs::path& dir, const fs::path& file)
+std::vector<Command> buildCommands(const fs::path& dir, const fs::path& file, bool tests = false)
 {
     bool rust = file.extension() == ".rs" || file.filename() == "Cargo.toml";
     bool go = file.extension() == ".go" || file.filename() == "go.mod";
     bool cpp = cSource(file) || file.extension() == ".h" || file.extension() == ".hpp";
     if (!cpp && !go && fs::is_regular_file(dir / "Cargo.toml"))
-        return {{"cargo", {"build", "--message-format=short", "--color=never"}}};
+        return {{"cargo", {tests ? "test" : "build", "--message-format=short", "--color=never"}}};
     if (!cpp && !rust && fs::is_regular_file(dir / "go.mod"))
-        return {{"go", {"build", "./..."}}};
+        return {{"go", {tests ? "test" : "build", "./..."}}};
     if (rust || go) return {};
 #ifdef _WIN32
     for (auto& entry : fs::directory_iterator(dir))
-        if (entry.path().extension() == ".sln")
+        if (!tests && entry.path().extension() == ".sln")
             return {{"MSBuild", {entry.path(), "/nologo", "/verbosity:minimal"}}};
 #endif
     if (fs::is_regular_file(dir / "CMakeLists.txt"))
@@ -156,7 +159,7 @@ fs::path ProjectFolderForFile(const fs::path& active)
 }
 
 std::wstring BuildProject(const fs::path& workspace, const fs::path& active, const std::atomic_bool& stop,
-                          const Report& output, const Status& status)
+                          const Report& output, const Status& status, bool tests)
 {
     auto root = fs::absolute(workspace).lexically_normal();
     if (!root.has_filename() && root.has_relative_path()) root = root.parent_path();
@@ -172,8 +175,18 @@ std::wstring BuildProject(const fs::path& workspace, const fs::path& active, con
     std::vector<Command> commands;
     for (;; dir = dir.parent_path())
     {
-        commands = buildCommands(dir, file);
+        commands = buildCommands(dir, file, tests);
         if (!commands.empty() || dir == root || dir == dir.parent_path()) break;
+    }
+    if (tests)
+    {
+        if (commands.empty()) return L"No test project found. Open a CMake, Make, Cargo or Go project.";
+        if (commands.back().tool == "cmake")
+        {
+            auto build = commands.back().args.at(1);
+            commands.push_back({"ctest", {"--test-dir", build, "--output-on-failure", "--no-tests=error"}});
+        }
+        else if (commands.back().tool == "make") commands.back().args = {"test"};
     }
     if (commands.empty() && !file.empty())
     {
@@ -199,17 +212,37 @@ std::wstring BuildProject(const fs::path& workspace, const fs::path& active, con
     }
     if (commands.empty()) return L"No supported build project here. Open a source file or project folder.";
     TempDirectory tmp;
-    for (const auto& cmd : commands)
+    for (auto& cmd : commands)
     {
+        if (tests && cmd.tool == "ctest")
+        {
+            // Multi-configuration generators need the configuration that
+            // cmake --build used. Single-configuration builds supply their own.
+            std::ifstream cache(cmd.args.at(1) / "CMakeCache.txt");
+            std::string setting;
+            while (std::getline(cache, setting))
+                if (setting.starts_with("CMAKE_CONFIGURATION_TYPES:"))
+                {
+                    cmd.args.insert(cmd.args.end(), {"-C", "Debug"});
+                    break;
+                }
+        }
+        if (tests && cmd.tool == "go")
+        {
+            // Older Go toolchains only print basenames in test diagnostics.
+            auto exe = findTool("go");
+            if (!exe.empty() && run(exe, {"help", "testflag"}, dir, tmp.path / "flags", stop).output.find("-fullpath") != std::string::npos)
+                cmd.args.insert(cmd.args.begin() + 1, "-fullpath");
+        }
         std::wstring description = Wide(cmd.tool);
         for (const auto& arg : cmd.args) description += L" " + displayPath(arg);
         status(description);
         output({L"Command", description, {}, {}});
         std::wstring last;
         auto code = execute(cmd, dir, tmp.path / "output", stop, output, last);
-        if (code) return L"Build failed (exit " + std::to_wstring(code) + L")";
+        if (code) return std::wstring(tests ? L"Tests failed (exit " : L"Build failed (exit ") + std::to_wstring(code) + L")";
     }
-    return L"Build succeeded";
+    return tests ? L"Tests passed" : L"Build succeeded";
 }
 
 std::wstring ReviewProject(const fs::path& directory, const fs::path& manifest, const fs::path& log,

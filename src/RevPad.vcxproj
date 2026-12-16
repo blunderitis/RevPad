@@ -154,7 +154,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>Msimg32.lib;Imm32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;Msimg32.lib;Imm32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(IntDir);last</AdditionalIncludeDirectories>
@@ -182,7 +182,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>Msimg32.lib;Imm32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;Msimg32.lib;Imm32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <CETCompat>true</CETCompat>
     </Link>
     <ResourceCompile>
@@ -211,7 +211,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>Msimg32.lib;Imm32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;Msimg32.lib;Imm32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(IntDir);last</AdditionalIncludeDirectories>
@@ -242,7 +242,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>Msimg32.lib;Imm32.lib;Propsys.lib;Msimg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;Msimg32.lib;Imm32.lib;Propsys.lib;Msimg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SetChecksum>true</SetChecksum>
     </Link>
     <ResourceCompile>
@@ -278,7 +278,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>Msimg32.lib;Imm32.lib;Propsys.lib;Msimg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;Msimg32.lib;Imm32.lib;Propsys.lib;Msimg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SetChecksum>true</SetChecksum>
       <CETCompat>true</CETCompat>
       <Profile>true</Profile>
@@ -316,7 +316,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>Msimg32.lib;Imm32.lib;Propsys.lib;Msimg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;Msimg32.lib;Imm32.lib;Propsys.lib;Msimg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SetChecksum>true</SetChecksum>
     </Link>
     <ResourceCompile>
@@ -448,6 +448,12 @@
     <ClInclude Include="DraftFile.h" />
     <ClInclude Include="Document.h" />
     <ClInclude Include="GitStatus.h" />
+    <ClInclude Include="Review\Work.h" />
+    <ClInclude Include="Review\Editor.h" />
+    <ClInclude Include="Review\Session.h" />
+    <ClInclude Include="Review\Functions.h" />
+    <ClInclude Include="Review\ScannerPlatform.h" />
+    <ClInclude Include="Review\Scanner.h" />
     <ClInclude Include="GitOverlay.h" />
     <ClInclude Include="ClangProtocol.h" />
     <ClInclude Include="EditorHistory.h" />
@@ -607,6 +613,12 @@
     <ClCompile Include="IncludeGraph.cpp">
       <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
+    <ClCompile Include="Review\Session.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Review\ScannerWin.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="GitDiff.cpp">
       <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
@@ -619,6 +631,7 @@
     <ClCompile Include="FileTree.cpp" />
     <ClCompile Include="KeyboardShortcutHandler.cpp" />
     <ClCompile Include="LexStyles.cpp" />
+    <ClCompile Include="ReviewTools.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="MRU.cpp" />
     <ClCompile Include="PathWatcher.cpp" />
@@ -733,7 +746,7 @@
     <ReviewArtifacts>$(TargetDir)RevPadReview.exe;$(TargetDir)cppcheck\cppcheck.exe;$(TargetDir)cppcheck\cfg\std.cfg;$(TargetDir)cppcheck\COPYING;$(TargetDir)cppcheck\NOTICES.txt</ReviewArtifacts>
   </PropertyGroup>
   <Target Name="BuildWorkspaceReview" AfterTargets="Build"
-          Inputs="$(ProjectDir)Review\ProjectTools.cpp;$(ProjectDir)Review\ProjectTools.h;$(ProjectDir)Review\OutputCapture.h;$(ProjectDir)Review\ScannerPlatform.h;$(ProjectDir)Review\ScannerWin.cpp;$(ProjectDir)Review\Scanner.cpp;$(ProjectDir)Review\Scanner.h;$(ProjectDir)Review\ReviewWindow.cpp;$(ProjectDir)Review\ReviewIds.h;$(ProjectDir)Review\Review.rc;$(ProjectDir)Review\CMakeLists.txt;$(ProjectDir)..\tools\BuildReview.ps1;$(ProjectDir)..\tools\CppcheckRuntime.props"
+          Inputs="$(ProjectDir)GitDiff.cpp;$(ProjectDir)GitOverlay.h;$(ProjectDir)Review\Session.cpp;$(ProjectDir)Review\Session.h;$(ProjectDir)Review\ProjectTools.cpp;$(ProjectDir)Review\ProjectTools.h;$(ProjectDir)Review\OutputCapture.h;$(ProjectDir)Review\ScannerPlatform.h;$(ProjectDir)Review\ScannerWin.cpp;$(ProjectDir)Review\Scanner.cpp;$(ProjectDir)Review\Scanner.h;$(ProjectDir)Review\ReviewWindow.cpp;$(ProjectDir)Review\ReviewIds.h;$(ProjectDir)Review\Review.rc;$(ProjectDir)Review\CMakeLists.txt;$(ProjectDir)..\tools\BuildReview.ps1;$(ProjectDir)..\tools\CppcheckRuntime.props"
           Outputs="$(ReviewArtifacts)">
     <Exec Command="powershell.exe -NoProfile -File &quot;$(ProjectDir)..\tools\BuildReview.ps1&quot; -Platform $(Platform) -Output &quot;$(TargetDir).&quot;" />
     <Touch Files="$(ReviewArtifacts)" />

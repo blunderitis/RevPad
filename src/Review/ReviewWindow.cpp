@@ -1,4 +1,5 @@
 #include "Scanner.h"
+#include "Session.h"
 #include "ProjectTools.h"
 #include "ReviewIds.h"
 #include <windows.h>
@@ -18,7 +19,8 @@ namespace
 struct State
 {
     fs::path             root, engine, active;
-    bool build = false;
+    bool build = false, tests = false;
+    Review::Session session;
     HWND                 editor{}, dlg{}, list{};
     bool                 dark = false, high = false, complete = false, inGit = false;
     COLORREF             background{}, surface{}, text{}, muted{}, border{};
@@ -208,9 +210,9 @@ INT_PTR CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         {
             ShowWindow(GetDlgItem(h, IDC_ALL), SW_HIDE);
             ShowWindow(GetDlgItem(h, IDC_OTHER), SW_HIDE);
-            s->progress = L"Starting build...";
+            s->progress = s->tests ? L"Starting tests..." : L"Starting build...";
         }
-        SetWindowTextW(h, ((s->build ? L"Build Output - " : L"Code Review - ") + s->root.wstring()).c_str());
+        SetWindowTextW(h, ((s->tests ? L"Test Output - " : s->build ? L"Build Output - " : L"Code Review - ") + s->root.wstring()).c_str());
         s->selection();
         RECT rc;
         GetClientRect(h, &rc);
@@ -222,8 +224,8 @@ INT_PTR CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             {
                 auto report = [s](Finding f) { std::lock_guard lock(s->mutex); s->pending.push_back(std::move(f)); };
                 auto status = [s](std::wstring text) { std::lock_guard lock(s->mutex); s->progress = std::move(text); };
-                result = s->build ? BuildProject(s->root, s->active, s->stop, report, status) :
-                                    Scan(s->root, s->engine, s->stop, git, report, status);
+                result = s->build ? BuildProject(s->root, s->active, s->stop, report, status, s->tests) :
+                                    Scan(s->root, s->engine, s->stop, git, report, status, &s->session);
             }
             catch (const std::exception& e)
             {
@@ -313,7 +315,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     int  argc;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv || argc < 4 || argc > 6)
+    if (!argv || argc < 4 || argc > 8)
         return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     INITCOMMONCONTROLSEX init{sizeof(init), ICC_LISTVIEW_CLASSES};
@@ -324,7 +326,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     state.editor = reinterpret_cast<HWND>(_wcstoui64(argv[2], nullptr, 10));
     state.dark   = wcscmp(argv[3], L"dark") == 0;
     std::wstring mode = argc >= 5 ? argv[4] : L"review";
-    state.build = mode.starts_with(L"build");
+    state.tests = mode.starts_with(L"test");
+    state.build = state.tests || mode.starts_with(L"build");
+    if (mode == L"compare" && argc == 8)
+    {
+        try
+        {
+            state.session = Review::Session(state.root, argv[5]);
+            auto selected = static_cast<Review::Mode>(_wtoi(argv[6]));
+            if (selected == Review::Mode::Staged || selected == Review::Mode::Checkpoint)
+                state.session.select(selected);
+            else
+                state.session.select(Review::Mode::Commit, Review::utf8(argv[7]));
+        }
+        catch (const std::exception& e)
+        {
+            MessageBoxW(nullptr, Wide(e.what()).c_str(), L"Code Review", MB_ICONERROR);
+            LocalFree(argv);
+            return 1;
+        }
+    }
     if (argc == 6) state.active = argv[5];
     if (mode.ends_with(L"-file") && !state.active.empty())
         try { state.root = ProjectFolderForFile(state.active); } catch (const std::exception&) {}

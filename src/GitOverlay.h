@@ -1,5 +1,7 @@
 #pragma once
 #include <memory>
+#include <optional>
+namespace Review { struct Session; }
 #include <string>
 #include <vector>
 #include <atomic>
@@ -28,6 +30,8 @@ struct GitHunk
     std::vector<GitSpan> spans; // UTF-8 byte offsets in the original editor buffer.
     int                  deletionLine = -1;
     std::string          deleted;
+    int                  start = 0, end = 0;
+    std::string          original;
     bool                 operator==(const GitHunk&) const = default;
 };
 
@@ -37,13 +41,16 @@ struct GitOverlay
     std::shared_ptr<const std::string> baseline;
     std::vector<GitHunk>               hunks;
 
+    const GitHunk* at(int line) const;
     int adjacentLine(intptr_t current, bool forward) const;
 };
 
 GitOverlay CompareGitBuffer(const std::wstring& path, int encoding, const std::string& buffer,
                             const std::shared_ptr<const std::string>& cached, bool refresh,
-                            const std::atomic_bool& stopping);
+                            const std::atomic_bool& stopping, const Review::Session& session);
 
 std::string NormalizeGitText(const std::string& text, std::vector<int>* offsets = nullptr);
+GitOverlay CompareReviewText(const std::string& baseline, const std::optional<std::string>& staged,
+                             const std::string& buffer, const std::atomic_bool& stop);
 GitOverlay CompareGitText(const std::shared_ptr<const std::string>& baseline, const std::string& buffer,
                           const std::atomic_bool& stopping);

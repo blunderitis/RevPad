@@ -96,6 +96,24 @@
     <ClInclude Include="GitStatus.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Review\Work.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Review\Editor.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Review\Session.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Review\Functions.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Review\ScannerPlatform.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Review\Scanner.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="GitOverlay.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -463,6 +481,15 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="RevPad.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ReviewTools.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Review\Session.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Review\ScannerWin.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MainWindow.cpp">

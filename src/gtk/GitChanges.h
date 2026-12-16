@@ -2,6 +2,7 @@
 
 #include <gio/gio.h>
 #include <memory>
+#include "../Review/Session.h"
 
 namespace Scintilla { class ScintillaCall; }
 
@@ -11,6 +12,10 @@ public:
     explicit GitChanges(Scintilla::ScintillaCall& editor);
     ~GitChanges();
     void setVisible(bool visible);
+    void setSession(const Review::Session& session);
+    void blame(int line);
+    void cancelBlame();
+    bool revert(int line);
     void setFile(GFile* file);
     void refresh(bool reloadBaseline);
     void pollBaseline();

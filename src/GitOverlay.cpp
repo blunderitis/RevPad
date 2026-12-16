@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GitOverlay.h"
+#include "Review/Session.h"
 #include "GitStatus.h"
 #include "UnicodeUtils.h"
 #include <string_view>
@@ -76,8 +77,19 @@ bool Decode(std::string& bytes, int encoding)
 
 GitOverlay CompareGitBuffer(const std::wstring& path, int encoding, const std::string& buffer,
                             const std::shared_ptr<const std::string>& cached, bool refresh,
-                            const std::atomic_bool& stopping)
+                            const std::atomic_bool& stopping, const Review::Session& session)
 {
+    if (!refresh && session.mode != Review::Mode::Staged) return CompareGitText(cached, buffer, stopping);
+    if (session.mode != Review::Mode::Working && session.contains(path))
+    {
+        try
+        {
+            auto [base, staged] = session.texts(std::filesystem::path(path).lexically_relative(session.root), stopping);
+            if (!Decode(base, encoding) || (staged && !Decode(*staged, encoding))) return {};
+            return CompareReviewText(NormalizeGitText(base), staged, buffer, stopping);
+        }
+        catch (const std::exception&) { return {}; }
+    }
     GitOverlay result{cached, {}};
     if (refresh)
     {

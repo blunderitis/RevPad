@@ -17,6 +17,8 @@
 
 #include "stdafx.h"
 #include "MainWindow.h"
+#include "Review/Editor.h"
+#include "Review/Scanner.h"
 #include "RevPad.h"
 #include "RevPadUI.h"
 #include "AboutDlg.h"
@@ -1043,6 +1045,7 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
                             endLine = m_annotationsLastStartLine;
                         for (sptr_t line = startLine; line <= endLine; ++line)
                         {
+                            if (m_editor.Scintilla().MarkerGet(line) & (1 << Review::noteMarker)) continue;
                             auto curLineSize = m_editor.Scintilla().GetLine(line, nullptr);
                             if (curLineSize <= eolBytes)
                                 continue;
@@ -1126,6 +1129,7 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             }
             break;
         case WM_DESTROY:
+            EndBlame();
             m_gitStopping = true;
             findReplaceFinish();
             regexCaptureFinish();
@@ -1425,6 +1429,22 @@ LRESULT CMainWindow::HandleEditorEvents(const NMHDR& nmHdr, WPARAM wParam, LPARA
     CCommandHandler::Instance().ScintillaNotify(pScn);
     switch (scn.nmhdr.code)
     {
+        case SCN_MARGINRIGHTCLICK:
+            if (scn.margin == SC_MARGE_GIT)
+            {
+                auto& sci = m_editor.Scintilla();
+                sci.GotoPos(scn.position);
+                const auto line = static_cast<int>(sci.LineFromPosition(scn.position));
+                HMENU menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING | (m_overlay.at(line) && !sci.ReadOnly() ? MF_ENABLED : MF_GRAYED),
+                            cmdRevertChange, L"Revert Change");
+                AppendMenuW(menu, MF_STRING, cmdReviewNote, L"Review Note");
+                POINT pt{};
+                GetCursorPos(&pt);
+                TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, *this, nullptr);
+                DestroyMenu(menu);
+            }
+            break;
         case SCN_MARGINCLICK:
             if (scn.margin == SC_MARGE_GIT && m_drawnVersion == m_overlayVersion)
             {
@@ -1450,10 +1470,21 @@ LRESULT CMainWindow::HandleEditorEvents(const NMHDR& nmHdr, WPARAM wParam, LPARA
             HandleWriteProtectedEdit();
             break;
         case SCN_DWELLSTART:
-            m_dwellStartPos = scn.position;
-            HandleDwellStart(scn);
+        {
+            auto& sci = m_editor.Scintilla();
+            int left = 0;
+            for (int i = 0; i < SC_MARGE_GIT; ++i) left += sci.MarginWidthN(i);
+            if (scn.x >= left && scn.x < left + sci.MarginWidthN(SC_MARGE_GIT))
+                StartBlame(static_cast<int>(sci.LineFromPosition(sci.PositionFromPoint(scn.x, scn.y))));
+            else
+            {
+                m_dwellStartPos = scn.position;
+                HandleDwellStart(scn);
+            }
+        }
             break;
         case SCN_DWELLEND:
+            EndBlame();
             SetTimer(*this, TIMER_DWELLEND, 300, nullptr);
             break;
         case SCN_CALLTIPCLICK:
@@ -1491,6 +1522,7 @@ LRESULT CMainWindow::HandleEditorEvents(const NMHDR& nmHdr, WPARAM wParam, LPARA
 
 void CMainWindow::ClearGitOverlay()
 {
+    EndBlame();
     ++m_overlayVersion;
     m_overlay = {};
     m_overlayPath.clear();
@@ -1506,7 +1538,7 @@ void CMainWindow::DrawGitOverlay()
     const auto previous = sci.IndicatorCurrent();
     sci.SetIndicatorCurrent(INDIC_GIT_CHANGED);
     sci.IndicatorClearRange(0, sci.Length());
-    sci.SetMarginWidthN(SC_MARGE_GIT, m_overlay.hunks.empty() ? 0 : CDPIAware::Instance().Scale(m_editor, 18));
+    sci.SetMarginWidthN(SC_MARGE_GIT, m_showGitChanges ? CDPIAware::Instance().Scale(m_editor, 18) : 0);
     for (const auto& hunk : m_overlay.hunks)
     {
         for (int i = 0; i < hunk.modified; ++i)
@@ -1526,13 +1558,22 @@ void CMainWindow::DrawGitOverlay()
 
 void CMainWindow::RefreshGitOverlay()
 {
+    if (m_hoverJob.valid() && m_hoverJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
+    {
+        auto text = m_hoverJob.get();
+        if (m_hoverStop && !*m_hoverStop && !text.empty() && !m_editor.Scintilla().CallTipActive())
+        {
+            m_editor.Scintilla().CallTipShow(m_editor.Scintilla().PositionFromLine(m_hoverLine), text.c_str());
+            m_showingBlame = true;
+        }
+    }
     auto id = m_tabBar.GetCurrentTabId();
     if (!m_showGitChanges || !m_docManager.HasDocumentID(id))
         return;
     const auto& doc = m_docManager.GetDocumentFromID(id);
     auto path = doc.m_path;
     const auto mark = m_gitMarks.find(path);
-    if (mark != m_gitMarks.end() && !mark->second.originalPath.empty())
+    if (m_review.mode == Review::Mode::Working && mark != m_gitMarks.end() && !mark->second.originalPath.empty())
         path = mark->second.originalPath;
     if (path != m_overlayPath)
     {
@@ -1574,7 +1615,7 @@ void CMainWindow::RefreshGitOverlay()
         buffer.assign(static_cast<const char*>(sci.RangePointer(0, length)), length);
     m_jobVersion = m_overlayVersion;
     m_overlayJob = std::async(std::launch::async, CompareGitBuffer, std::move(path), doc.m_encoding,
-                              std::move(buffer), m_overlay.baseline, refresh, std::cref(m_gitStopping));
+                              std::move(buffer), m_overlay.baseline, refresh, std::cref(m_gitStopping), m_review);
     m_jobRefreshedBaseline = refresh;
 }
 
@@ -1590,7 +1631,7 @@ void CMainWindow::ShowGitDeletion(int line)
         if (hunk.deletionLine == line && !hunk.deleted.empty())
         {
             m_keyboardPreview = false;
-            m_deletedCodePreview.show(m_editor.Scintilla(), line, ("Deleted from HEAD:\n" + hunk.deleted).c_str());
+            m_deletedCodePreview.show(m_editor.Scintilla(), line, ("Deleted from baseline:\n" + hunk.deleted).c_str());
             break;
         }
 }
@@ -1619,9 +1660,10 @@ void CMainWindow::RefreshGitStatus()
         if (m_gitJob.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
             return;
         auto result = m_gitJob.get();
-        if (result != m_gitMarks)
+        if (m_gitJobVersion == m_reviewVersion && result != m_gitMarks)
         {
             m_gitMarks.swap(result);
+            ReviewCaption();
             m_fileTree.UpdateGitLabels();
             InvalidateRect(m_fileTree, nullptr, FALSE);
             InvalidateRect(m_tabBar, nullptr, FALSE);
@@ -1643,14 +1685,44 @@ void CMainWindow::RefreshGitStatus()
     m_gitLastRefresh = GetTickCount64();
     m_gitRefreshNeeded = false;
     auto folder = m_fileTree.NeedsWorkspaceMode() ? m_fileTree.GetPath() : std::wstring{};
-    m_gitJob = std::async(std::launch::async, [this, dirs = std::move(dirs), folder = std::move(folder),
+    m_gitJobVersion = m_reviewVersion;
+    m_gitJob = std::async(std::launch::async, [this, session = m_review, dirs = std::move(dirs), folder = std::move(folder),
                                                generation = m_fileTree.WorkspaceGeneration(), hwnd = m_hwnd] {
         if (!folder.empty())
         {
             const bool tracked = HasTrackedGitChanges(folder, m_gitStopping);
             if (!m_gitStopping) PostMessage(hwnd, WM_WORKSPACEGITMODE, generation, tracked);
         }
-        return ReadGitStatus(dirs, m_gitStopping);
+        auto marks = ReadGitStatus(dirs, m_gitStopping);
+        if (!session.root.empty())
+        {
+            try
+            {
+                auto changes = session.changes(m_gitStopping);
+                if (session.mode != Review::Mode::Working)
+                    std::erase_if(marks, [&](const auto& pair) { return session.contains(pair.first); });
+                for (auto& [file, change] : changes)
+                {
+                    const auto path = (session.root / file).wstring();
+                    if (session.mode == Review::Mode::Working && !marks.contains(path)) continue;
+                    auto& mark = marks[path];
+                    if (session.mode != Review::Mode::Working)
+                    {
+                        mark.kind = static_cast<wchar_t>(change.kind);
+                        mark.staged = session.mode == Review::Mode::Staged;
+                        mark.unstaged = !mark.staged;
+                    }
+                    mark.hidden = session.hideReviewed && change.reviewed;
+                    mark.review = std::move(change);
+                }
+            }
+            catch (const std::exception&)
+            {
+                if (session.mode != Review::Mode::Working)
+                    std::erase_if(marks, [&](const auto& pair) { return session.contains(pair.first); });
+            }
+        }
+        return marks;
     });
 }
 
@@ -1982,6 +2054,16 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
     if (id != cmdNextGitChange && id != cmdPrevGitChange) DismissDeletedCodePreview();
     switch (id)
     {
+        case cmdReviewTools:
+        case cmdSaveCheckpoint:
+        case cmdMarkReviewed:
+        case cmdHideReviewed:
+        case cmdReviewNote:
+        case cmdCopyReview:
+        case cmdChangedFunctions:
+        case cmdRevertChange:
+            ReviewCommand(id);
+            break;
         case cmdWorkspaceChangesOnly:
             m_fileTree.SetChangesOnly(!m_fileTree.ChangesOnly());
             break;
@@ -2101,6 +2183,12 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
 bool CMainWindow::Initialize()
 {
     m_fileTree.Init(hResource, *this);
+    m_reviewButton = CreateWindowExW(0, WC_BUTTONW, L"Review Tools", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0, *this, reinterpret_cast<HMENU>(static_cast<INT_PTR>(cmdReviewTools)), hResource, nullptr);
+    m_markReviewedButton = CreateWindowExW(0, WC_BUTTONW, L"\u2713", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0, *this, reinterpret_cast<HMENU>(static_cast<INT_PTR>(cmdMarkReviewed)), hResource, nullptr);
+    for (auto button : {m_reviewButton, m_markReviewedButton})
+        SendMessage(button, WM_SETFONT, SendMessage(m_fileTree, WM_GETFONT, 0, 0), 0);
     m_workspaceHeaders = CreateWindowExW(0, WC_TREEVIEWW, L"Workspaces",
         WS_CHILD | WS_TABSTOP | TVS_FULLROWSELECT | TVS_NOHSCROLL | TVS_INFOTIP | TVS_SHOWSELALWAYS,
         0, 0, 0, 0, *this, nullptr, hResource, nullptr);
@@ -2118,6 +2206,14 @@ bool CMainWindow::Initialize()
     CCommandHandler::Instance().AddCommand(cmdTabListDropdownMenu);
     CCommandHandler::Instance().AddCommand(cmdAbout);
     CCommandHandler::Instance().AddCommand(cmdSettings);
+    CCommandHandler::Instance().AddCommand(cmdReviewTools);
+    CCommandHandler::Instance().AddCommand(cmdSaveCheckpoint);
+    CCommandHandler::Instance().AddCommand(cmdMarkReviewed);
+    CCommandHandler::Instance().AddCommand(cmdHideReviewed);
+    CCommandHandler::Instance().AddCommand(cmdReviewNote);
+    CCommandHandler::Instance().AddCommand(cmdCopyReview);
+    CCommandHandler::Instance().AddCommand(cmdChangedFunctions);
+    CCommandHandler::Instance().AddCommand(cmdRevertChange);
 
     m_editor.Init(hResource, *this);
     DragAcceptFiles(m_editor, TRUE);
@@ -2354,6 +2450,18 @@ void CMainWindow::UpdateWorkspaceHeaders()
     ResizeChildWindows();
 }
 
+void CMainWindow::SetReviewWorkspace(const std::wstring& path)
+{
+    m_review = Review::Session(path, CAppUtils::GetDataPath());
+    auto active = m_tabBar.GetCurrentTabId();
+    if (m_docManager.HasDocumentID(active))
+        Review::paintNotes(m_editor.Scintilla(), m_review, m_docManager.GetDocumentFromID(active).m_path);
+    ++m_reviewVersion;
+    ClearGitOverlay();
+    m_fileTree.SetPath(path, true, true);
+    ReviewCaption();
+}
+
 void CMainWindow::OpenWorkspaceFolder(const std::wstring& path)
 {
     if (!PathIsDirectoryW(path.c_str())) return;
@@ -2364,7 +2472,7 @@ void CMainWindow::OpenWorkspaceFolder(const std::wstring& path)
     std::erase_if(m_workspaceFolders, [&](const auto& other) { return CPathUtils::PathCompare(path, other) == 0; });
     m_workspaceFolders.push_back(path);
     SaveWorkspaceFolders();
-    m_fileTree.SetPath(path, true, true);
+    SetReviewWorkspace(path);
     UpdateWorkspaceHeaders();
     m_gitRefreshNeeded = true;
     RefreshGitStatus();
@@ -2439,7 +2547,7 @@ void CMainWindow::HandleAfterInit()
         std::wstring last = settings.GetString(L"Workspace", L"LastFolder", L"");
         if (std::find(m_workspaceFolders.begin(), m_workspaceFolders.end(), last) != m_workspaceFolders.end())
         {
-            m_fileTree.SetPath(last, true, true);
+            SetReviewWorkspace(last);
             m_workspaceFolded = settings.GetInt64(L"Workspace", L"Folded", 0) != 0;
             m_gitRefreshNeeded = true;
             RefreshGitStatus();
@@ -2481,7 +2589,7 @@ void CMainWindow::ResizeChildWindows()
         const int mainWidth   = rect.right - rect.left;
         const int btnMargin   = CDPIAware::Instance().Scale(*this, 2);
 
-        HDWP      hDwp        = BeginDeferWindowPos(8);
+        HDWP      hDwp        = BeginDeferWindowPos(10);
         DeferWindowPos(hDwp, m_statusBar, nullptr, rect.left, rect.bottom - m_statusBar.GetHeight(), mainWidth, m_statusBar.GetHeight(), flags);
         DeferWindowPos(hDwp, m_tabBar, nullptr, treeWidth + rect.left, rect.top + m_ribbonHeight, mainWidth - treeWidth - (3 * (tabBtnWidth + btnMargin)) - btnMargin, rect.bottom - rect.top, flags);
         DeferWindowPos(hDwp, m_tablistBtn, nullptr, mainWidth - (3 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
@@ -2495,8 +2603,15 @@ void CMainWindow::ResizeChildWindows()
                                 m_workspaceFolded ? paneHeight : max(rowHeight, paneHeight / 3));
         DeferWindowPos(hDwp, m_workspaceHeaders, nullptr, rect.left, rect.top + m_ribbonHeight, paneWidth, headers,
                        m_fileTreeVisible && headers ? flags : (noShowFlags | SWP_HIDEWINDOW));
-        DeferWindowPos(hDwp, m_fileTree, nullptr, rect.left, rect.top + m_ribbonHeight + headers, paneWidth,
-                       max(0, paneHeight - headers), m_fileTreeVisible && !m_workspaceFolded ? flags : (noShowFlags | SWP_HIDEWINDOW));
+        const int tools = m_fileTree.HasExplicitWorkspace() && !m_workspaceFolded ? CDPIAware::Instance().Scale(*this, 25) : 0;
+        const int checkWidth = min(paneWidth, CDPIAware::Instance().Scale(*this, 34));
+        const auto toolFlags = m_fileTreeVisible && tools ? flags : (noShowFlags | SWP_HIDEWINDOW);
+        DeferWindowPos(hDwp, m_reviewButton, nullptr, rect.left, rect.top + m_ribbonHeight + headers,
+                       paneWidth - checkWidth, tools, toolFlags);
+        DeferWindowPos(hDwp, m_markReviewedButton, nullptr, rect.left + paneWidth - checkWidth,
+                       rect.top + m_ribbonHeight + headers, checkWidth, tools, toolFlags);
+        DeferWindowPos(hDwp, m_fileTree, nullptr, rect.left, rect.top + m_ribbonHeight + headers + tools, paneWidth,
+                       max(0, paneHeight - headers - tools), m_fileTreeVisible && !m_workspaceFolded ? flags : (noShowFlags | SWP_HIDEWINDOW));
         EndDeferWindowPos(hDwp);
     }
 }
@@ -2628,6 +2743,9 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs)
             UpdateStatusBar(true);
             m_editor.Scintilla().SetSavePoint();
             m_editor.EnableChangeHistory();
+            try { Review::saveNotePositions(m_editor.Scintilla(), m_review, doc.m_path); }
+            catch (const std::exception& e) { MessageBoxW(*this, Wide(e.what()).c_str(), L"Review Notes", MB_ICONWARNING); }
+            m_gitRefreshNeeded = true;
         }
         if (updateFileTree)
         {
@@ -4251,6 +4369,7 @@ void CMainWindow::HandleTabChange(const NMHDR& /*nmhdr*/)
     m_editor.SetTabSettings(doc.m_tabSpace);
     m_editor.SetReadDirection(doc.m_readDir);
     RefreshAnnotations();
+    Review::paintNotes(m_editor.Scintilla(), m_review, doc.m_path);
     CEditorConfigHandler::Instance().ApplySettingsForPath(doc.m_path, &m_editor, doc, true);
     CCommandHandler::Instance().OnStylesSet();
     g_pFramework->InvalidateUICommand(cmdUseTabs, UI_INVALIDATIONS_PROPERTY, &UI_PKEY_BooleanValue);

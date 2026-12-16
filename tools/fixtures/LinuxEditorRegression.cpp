@@ -1,5 +1,7 @@
 #include "../../src/gtk/Application.h"
 #include "../../src/Review/ProjectTools.h"
+#include "../../src/Review/Editor.h"
+#include "../../src/Review/Functions.h"
 #include "../../src/Review/ScannerPlatform.h"
 #include "../../src/gtk/ExecutablePath.h"
 #include "../../src/gtk/Language.h"
@@ -116,6 +118,22 @@ void checkCore()
 void checkEditing(Scintilla::ScintillaCall& editor)
 {
     auto text = [&] { return editor.StringOfRange({0, editor.Length()}); };
+    auto oldMode = editor.EOLMode();
+    editor.SetEOLMode(Scintilla::EndOfLine::CrLf);
+    for (auto current : {"a\r\nnew\r\nc\r\n", "a\r\nc\r\n", "a\r\nb\r\nc\r\nnew", "", "a\r\nb\r\nc"})
+    {
+        editor.SetText(current);
+        editor.EmptyUndoBuffer();
+        auto base = std::make_shared<const std::string>("a\nb\nc\n");
+        auto diff = CompareGitText(base, current, false);
+        check(diff.hunks.size() == 1 && Review::revert(editor, diff, diff.hunks.front().line) &&
+              text() == "a\r\nb\r\nc\r\n", "Revert lost deleted content, CRLF or final newline");
+        editor.Undo();
+        check(text() == current && !editor.CanUndo(), "Reverting a hunk was not a single undo step");
+        editor.SetText("other text");
+        check(!Review::revert(editor, diff, diff.hunks.front().line), "A stale diff modified a new buffer");
+    }
+    editor.SetEOLMode(oldMode);
     editor.SetText("a()b()");
     std::vector<std::string> names;
     FunctionSignature::ForEach(editor, R"([a-z]\(\))", {}, [&](auto, auto name, auto) { names.push_back(name); });
@@ -452,6 +470,32 @@ void checkProjectTools(const fs::path& home)
         if (ReviewPlatform::findTool(tool).empty()) continue;
         check(BuildProject(root, file, stop, [](Finding) {}, [](auto) {}) == L"Build succeeded",
               "A valid fixture project failed to build");
+    }
+    std::ofstream(root / "native/CMakeLists.txt", std::ios::app) <<
+        "enable_testing()\nadd_test(NAME example COMMAND example)\n";
+    for (const auto& file : {cpp, rust, go})
+    {
+        const auto tool = file == cpp ? "ctest" : file == rust ? "cargo" : "go";
+        if (ReviewPlatform::findTool(tool).empty()) continue;
+        bool invoked = false;
+        auto success = BuildProject(root, file, stop, [&](Finding finding) {
+            if (finding.kind == L"Command" && finding.detail.starts_with(Wide(tool))) invoked = true;
+        }, [](auto) {}, true);
+        check(invoked && success == L"Tests passed", "Project test runner did not run the expected test tool");
+        auto test = file == go ? root / "go/main_test.go" : file;
+        if (file == go)
+            std::ofstream(test) << "package main\nimport \"testing\"\nfunc TestFail(t *testing.T) { t.Error(\"fail\") }\n";
+        else if (file == rust)
+            std::ofstream(test, std::ios::app) << "#[test]\nfn fail() { panic!(\"fail\"); }\n";
+        else
+            std::ofstream(test) << "#include <stdio.h>\nint main() { puts(\"main.cpp:2: test failed\"); return 1; }\n";
+        bool jump = false;
+        auto failed = BuildProject(root, file, stop, [&](Finding finding) {
+            if (finding.first.file == test && finding.first.line == (file == cpp ? 2 : file == rust ? 5 : 3)) jump = true;
+        }, [](auto) {}, true);
+        check(jump && failed.starts_with(L"Tests failed"), "Test failure did not provide a navigable source line");
+        if (file == go) fs::remove(test);
+        if (file == rust) std::ofstream(test) << "fn main() {\n let unused_name = 42;\n}\n";
     }
     auto cmake = ReviewPlatform::findTool("cmake");
     if (!cmake.empty())
@@ -1586,6 +1630,35 @@ void run(const fs::path& home)
     waitFor([&] { return hasRow("nested/module", nullptr, directory) && hasRow("pending.txt", &directory, changedFile); },
             "Git Changes did not group an untracked file by its full workspace-relative folder");
     check(!hasRow(".editorconfig", nullptr, changedFile), "Git Changes included an unchanged tracked file");
+    {
+        auto src = home / "functions";
+        fs::create_directories(src);
+        git(src, {"init", "-q"});
+        std::ofstream(src / "foo.cpp") << "int foo() {\n return 1;\n}\nint keep() { return 3; }\n";
+        git(src, {"add", "."});
+        git(src, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base"});
+        std::ofstream(src / "foo.cpp") << "int foo() {\n return 2;\n}\nint keep() { return 3; }\n";
+        std::ofstream(src / "bar.rs") << "pub fn bar() {}\n";
+        std::ofstream(src / "baz.go") << "package baz\nfunc Baz() {}\n";
+        Review::Session review(src, home);
+        action("new");
+        auto scratch = editor(book);
+        auto functions = Review::changedFunctions(review, review.ranges(false), scratch, [](const fs::path& file) {
+            return functionDefinition(languageForFile(file.filename().string()));
+        });
+        scratch.SetText("first\nsecond\n");
+        review.note("foo.cpp", 2, "Check this");
+        Review::paintNotes(scratch, review, src / "foo.cpp");
+        check(scratch.EOLAnnotationGetText(1).ends_with("Check this"), "Review note is not visible at the end of its line");
+        scratch.InsertText(0, "preface\n");
+        Review::saveNotePositions(scratch, review, src / "foo.cpp");
+        check(review.markdown().find("foo.cpp:3") != std::string::npos, "A saved edit did not move its review note");
+        scratch.SetText("");
+        scratch.SetSavePoint();
+        action("close");
+        check(functions.size() == 3 && functions[0].label.starts_with("bar(") && functions[1].label.starts_with("Baz(") &&
+              functions[2].label.starts_with("foo("), "Changed function search lost a definition or included an unchanged function");
+    }
     auto reviewRoot = home / "file-review";
     fs::create_directories(reviewRoot);
     for (const auto* name : {"a.txt", "b.txt", "c.txt"})
@@ -1608,6 +1681,17 @@ void run(const fs::path& home)
     checkFileKey(GDK_KEY_F9, "a.txt");
     checkFileKey(GDK_KEY_F9, "c.txt");
     checkFileKey(GDK_KEY_F10, "a.txt");
+    action("mark-reviewed");
+    check(std::string_view(gtk_window_get_title(frame)).find("c.txt") != std::string_view::npos,
+          "Review progress did not advance to an unreviewed file");
+    action("hide-reviewed");
+    waitFor([&] { return !hasRow("a.txt", nullptr, changedFile); }, "Hide reviewed did not filter the file list");
+    action("hide-reviewed");
+    waitFor([&] { return hasRow("a.txt", nullptr, changedFile); }, "Could not restore a reviewed file");
+    action("save-checkpoint");
+    waitFor([&] { return !hasRow("a.txt", nullptr, changedFile) && !hasRow("c.txt", nullptr, changedFile); },
+            "Saving a checkpoint left stale workspace changes");
+    open(app, reviewRoot / "a.txt");
     action("close");
     open(app, reviewRoot / "c.txt");
     action("close");

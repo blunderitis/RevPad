@@ -2,11 +2,33 @@
 
 **Preferences.** Open Preferences from the compact toolbar or press Ctrl+Alt+Comma (Command+Option+Comma on macOS). Type part of a setting name and click its checkbox to change it. Changes are saved immediately.
 
-**Review changes.** Git markers in the workspace and tabs show which files changed. The editor highlights changes against HEAD, including unsaved edits. Use F9 and F10 to move between changes within the file without wrapping. Shift+F9 opens the next file in the workspace’s Git Changes list and Shift+F10 opens the previous one. Both wrap around and skip deleted files. Click a deletion marker to read the removed lines. Press F8 on a C/C++ file to explore incoming and outgoing include chains. Click a workspace path in the diagram to open it. [Watch the demo of Git change review, C++ definition lookup, and file dependencies](../RevPad-review.gif).
+**Review changes.** Git markers in the workspace and tabs show which files changed. The editor highlights changes against HEAD by default, including unsaved edits. Use F9 and F10 to move between changes within the file without wrapping. Shift+F9 opens the next file in the workspace’s Git Changes list and Shift+F10 opens the previous one. Both wrap around and skip deleted files. Click a deletion marker to read the removed lines. Press F8 on a C/C++ file to explore incoming and outgoing include chains. Click a workspace path in the diagram to open it. [Watch the demo of Git change review, C++ definition lookup, and file dependencies](../RevPad-review.gif).
+
+**Review another round of edits.** Open a Git workspace and press **Ctrl+F8** or click the comparison and progress count above the file list. Choose the working tree against HEAD, the index against HEAD, the working tree against HEAD~1, the common ancestor with main, a specific commit or ref, or your last local checkpoint. The file list, navigation, gutter, Changed Functions, and changed-line findings use that comparison. Previous commit, branch point, and specific ref resolve when you select them. Choose again to refresh the base. In staged mode the gutter maps staged lines into the open document, and analysis still runs on saved files.
+
+For example, after a first review, save your edits and press **Ctrl+Shift+F8**. RevPad replaces the workspace’s previous checkpoint and immediately compares against the new one. Make another edit or let a coding agent commit a patch. **Git Changes** now lists the differences since that checkpoint. After reopening the workspace, choose **Last checkpoint** to continue. RevPad records the base commit and local copies of saved changes, including untracked files that Git doesn’t ignore. It leaves the working files and index alone. The base commit must remain available locally. Changed symlinks, submodules, and individual files over 256 MiB cannot be checkpointed.
+
+| Shortcut | Review action |
+| --- | --- |
+| Ctrl+F8 | Select a comparison or review tool |
+| Ctrl+Shift+F8 | Save and select a checkpoint |
+| Ctrl+F9 | Mark the current saved file reviewed and advance to the next unreviewed file. Use it again on a reviewed file to reopen it. |
+| Ctrl+Shift+F9 | Hide or show reviewed files |
+| Ctrl+F7 | Search changed functions by name or path and jump to a definition |
+| Ctrl+Shift+F7 | Revert the change at the caret in the editor. Undo with Ctrl+Z. |
+| Ctrl+F10 | Add or edit a local line note. Submit an empty note to remove it. |
+| Ctrl+Shift+F10 | Copy the workspace’s notes with relative paths and line numbers as Markdown |
+| Shift+F7 | Run project tests and open Test Output |
+
+A checkmark means the current version was reviewed. A circular arrow flags a file that has changed since review. **Toggle reviewed by filename** also covers deleted files. Progress is local to the workspace and comparison. Notes belong to the workspace and stay on this computer until you copy and share them. Their line numbers follow edits saved from the open document. External rewrites can move code away from a saved line.
+
+Hover over the Git gutter beside a saved line for its author, date, commit, and subject. Right-click the gutter to add a note or revert a change. Reverting edits the open buffer, leaving the index untouched. Switch to **Working tree** before reverting when the staged and open versions differ. The workspace list and function search use saved files. Save first to include pending editor changes.
 
 **Review code.** Main > Code Review checks saved files. C/C++ review reports duplicate function bodies, magic numbers in conditions, and selected Cppcheck diagnostics. Cargo projects use `cargo clippy --all-targets`; Go modules use `go vet ./...`. Git workspaces initially show findings on changed lines. Enable **Show all findings** to see the rest. Rust and Go use the toolchains on your PATH, including the Clippy component for Cargo review. Cargo runs the project's build scripts as part of analysis.
 
 **Build a project.** Save your edits and press **F7** (Build Project). In a workspace containing multiple languages, open a source file to select its project. Rust uses `cargo build` and Go uses `go build ./...`. C/C++ supports CMake and Makefiles, and Windows also supports Visual Studio solutions with MSBuild on PATH. CMake reuses a configured `build/` directory or its single configured child, or configures `build/` on first use. For a standalone source file, RevPad can invoke the compiler directly. Double-click a diagnostic in **Build Output**, or select it and press Enter, to jump to the reported line.
+
+**Run project tests.** Press **Shift+F7** in a CMake, Make, Cargo, or Go project. RevPad builds CMake targets before running CTest with failure output, or runs `make test`, `cargo test`, or `go test ./...` as appropriate. Use **Stop tests** to cancel. Double-click a reported file and line to jump to the failure. Run build and test commands only in projects you trust.
 
 **Navigate C and C++.** F12 opens a symbol's definition. Shift+F12 finds references across the workspace, including edits in open files. Use Alt+F12 or hold Ctrl while hovering over a C/C++ identifier to preview its definition in place. For accurate results, give clangd the project's compilation database (`compile_commands.json`) and SDK headers.
 

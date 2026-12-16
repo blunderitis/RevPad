@@ -18,6 +18,13 @@ void popup(GtkWidget* widget, Scintilla::ScintillaCall& editor, GdkEvent* event)
     };
     auto separator = [&] { gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new()); };
     const bool writable = !editor.ReadOnly();
+    if (event && event->button.x >= editor.MarginWidthN(0) &&
+        event->button.x < editor.MarginWidthN(0) + editor.MarginWidthN(1))
+    {
+        item("Revert Change", "win.revert-change", writable);
+        item("Review Note", "win.review-note");
+        separator();
+    }
     if (editor.IndicatorValueAt(spellingIndicator, editor.CurrentPos()))
     {
         item("Check Spelling", "win.spell-correct");
@@ -93,7 +100,7 @@ void installEditorMenu(GtkWidget* widget, Scintilla::ScintillaCall& editor)
             return FALSE;
         auto& editor = *static_cast<Scintilla::ScintillaCall*>(data);
         gtk_widget_grab_focus(widget);
-        if (editor.SelectionFromPoint(click->x, click->y) < 0)
+        if (click->x < editor.MarginWidthN(0) + editor.MarginWidthN(1) || editor.SelectionFromPoint(click->x, click->y) < 0)
             editor.SetEmptySelection(editor.PositionFromPoint(click->x, click->y));
         popup(widget, editor, event);
         return TRUE;

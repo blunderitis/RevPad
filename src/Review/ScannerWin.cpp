@@ -110,12 +110,30 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
 }
 std::string fingerprint(const std::string& signature)
 {
+    struct Sha256
+    {
+        BCRYPT_ALG_HANDLE handle = nullptr;
+        Sha256()
+        {
+            if (BCryptOpenAlgorithmProvider(&handle, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
+                throw std::runtime_error("Cannot initialize SHA-256");
+        }
+        ~Sha256() { BCryptCloseAlgorithmProvider(handle, 0); }
+    };
+    static const Sha256 algorithm;
     std::string digest(32, '\0');
-    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0,
+    if (BCryptHash(algorithm.handle, nullptr, 0,
            reinterpret_cast<PUCHAR>(const_cast<char*>(signature.data())), static_cast<ULONG>(signature.size()),
            reinterpret_cast<PUCHAR>(digest.data()), static_cast<ULONG>(digest.size())) < 0)
-        throw std::runtime_error("Cannot fingerprint function");
-    return digest;
+        throw std::runtime_error("Cannot compute SHA-256");
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    for (unsigned char byte : digest)
+    {
+        result += hex[byte >> 4];
+        result += hex[byte & 15];
+    }
+    return result;
 }
 fs::path gitExecutable()
 {

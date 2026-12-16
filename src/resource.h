@@ -393,6 +393,8 @@
 #define IDC_RESETSTYLE                  1136
 #define IDC_EXCLUDELABEL                1137
 #define IDC_EXCLUDEFOLDERS              1138
+#define IDD_REVIEW_TOOLS                4003
+#define IDD_REVIEW_TEXT                 4004
 #define IDD_DEPENDENCIES                4002
 #define IDD_OPEN_RECENT                 4001
 #define IDC_UNRESOLVED_INCLUDES         1142

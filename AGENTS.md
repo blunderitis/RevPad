@@ -22,6 +22,14 @@ Record user-facing changes in the Unreleased section of CHANGELOG.md. When prepa
 
 For each RevPad release, publish and verify the replacement and its assets on mandala-dev/RevPad before removing older published RevPad releases. Preserve Git tags. When preparing Git with a release, include this workflow in update-git.bat.
 
+## Website and documentation for every release
+
+The release coordinator updates GitHub Pages for every published RevPad release. The site lives in the separate `mandala-dev/mandala-dev.github.io` repository, normally checked out at `../mandala-dev.github.io`. Use a clean checkout of its latest `main` and preserve unrelated local changes.
+
+1. Once the release is public and the assets are verified, update `revpad/index.html` and the guide under `revpad/docs/` to match the released tag. Use the actual asset names and download URLs from GitHub for Windows, Linux, and macOS. Check the version labels, installation instructions, platform notes, features, keyboard shortcuts, screenshots, and examples against that tag. Move shipped features out of the unreleased section. Update `sitemap.xml` when pages change.
+2. Check the rendered pages, navigation, and links. Commit just the website updates and push them to the Pages repository’s `main`. Wait for deployment, then check https://mandala-dev.github.io/revpad/ and https://mandala-dev.github.io/revpad/docs/ and verify their download links against the published assets before removing older releases. Keep the public site on the last published version while the replacement is a draft.
+3. On retry, verify the live site first and finish any missing updates without recreating the release. Report the website deployment and the public release URL together.
+
 ## Coordinated Windows, Linux, and macOS releases
 
 The following phrases are release commands. Linux or Windows can coordinate the bump and publication. GitHub Actions packages Windows from the release tag. Linux and Mac can run their parts in parallel once the shared draft exists. Use GitHub state on `mandala-dev/RevPad` for the handoff so each session can work from its short command alone.
@@ -44,4 +52,4 @@ The following phrases are release commands. Linux or Windows can coordinate the 
 
 Resolve the same draft and tagged SHA. Compare its asset list with the expected filenames and verify the downloads, versions, digests, platform test results, and Mac distribution signing status against the CI runs or commit comments. If anything is missing or fails verification, keep the draft open and report the specific outstanding item so that port can retry.
 
-Once all ports pass, dispatch publish-release.yml on main with the tag, full verified commit SHA, and a checksums input in sha256sum format covering every asset. This is the single manual publication job: set the release body to the tagged changelog section, removing the temporary coordination section, and publish the draft as latest. Verify the public release and its downloadable assets before applying the retention rules above. Report the public release URL. If publication already succeeded on a previous attempt, verify that release and resume any remaining verification or retention work.
+Once all ports pass, dispatch publish-release.yml on main with the tag, full verified commit SHA, and a checksums input in sha256sum format covering every asset. This is the single manual publication job: set the release body to the tagged changelog section, removing the temporary coordination section, and publish the draft as latest. Verify the public release and its downloadable assets, complete the website and documentation steps above, then apply the retention rules. If publication already succeeded on a previous attempt, verify that release and resume any remaining verification, website, or retention work.

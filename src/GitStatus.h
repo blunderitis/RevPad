@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <atomic>
+#include "Review/Session.h"
 #include <map>
 #include <set>
 #include <string>
@@ -11,6 +12,8 @@ struct GitMark
     bool unstaged = false;
     bool folder = false;
     std::wstring originalPath;
+    Review::Change review;
+    bool hidden = false;
     bool operator==(const GitMark&) const = default;
     COLORREF Color(bool dark) const;
     std::wstring Tooltip() const;

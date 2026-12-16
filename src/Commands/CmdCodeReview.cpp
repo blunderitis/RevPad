@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "CmdCodeReview.h"
 #include "MainWindow.h"
+#include "../Review/Scanner.h"
 #include "PathUtils.h"
 #include "Theme.h"
 #include <filesystem>
@@ -22,9 +23,15 @@ bool CCmdCodeReview::Execute()
     std::wstring args = L"\"" + (root / L".").wstring() + L"\" " +
                               std::to_wstring(reinterpret_cast<UINT_PTR>(GetHwnd())) +
                               (CTheme::Instance().IsDarkTheme() ? L" dark" : L" light");
-    if (id == cmdBuildProject || inferProject)
+    const auto& comparison = m_pMainWindow->ReviewSession();
+    if (id == cmdCodeReview && !inferProject && comparison.mode != Review::Mode::Working)
     {
-        args += id == cmdBuildProject ? L" build" : L" review";
+        args += L" compare \"" + comparison.store.parent_path().parent_path().wstring() + L"\" " +
+                std::to_wstring(static_cast<int>(comparison.mode)) + L" \"" + Wide(comparison.ref) + L"\"";
+    }
+    else if (id == cmdBuildProject || id == cmdRunTests || inferProject)
+    {
+        args += id == cmdRunTests ? L" test" : id == cmdBuildProject ? L" build" : L" review";
         if (inferProject) args += L"-file";
         if (HasActiveDocument() && !GetActiveDocument().m_path.empty())
             args += L" \"" + GetActiveDocument().m_path + L"\"";

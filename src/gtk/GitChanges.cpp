@@ -1,4 +1,5 @@
 #include "GitChanges.h"
+#include "../Review/Editor.h"
 #include "RevealPosition.h"
 #include "GitCommand.h"
 #include "TextFormat.h"
@@ -55,6 +56,9 @@ struct GitChanges::State : std::enable_shared_from_this<State>
 {
     Scintilla::ScintillaCall& editor;
     std::string path;
+    Review::Session session;
+    std::shared_ptr<std::atomic_bool> hover;
+    bool showingBlame = false;
     GitOverlay overlay;
     std::optional<std::string> id;
     DeletedCodePreview preview;
@@ -73,6 +77,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
         bool probe = false;
         std::optional<std::string> id;
         std::atomic_bool stopping{false};
+        Review::Session session;
     };
 
     explicit State(Scintilla::ScintillaCall& editor) : editor(editor) {}
@@ -91,7 +96,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
         }
     }
 
-    ~State() { stop(); }
+    ~State() { if (hover) *hover = true; stop(); }
 
     void paint()
     {
@@ -116,14 +121,32 @@ struct GitChanges::State : std::enable_shared_from_this<State>
         auto id = g_cancellable_connect(cancel, G_CALLBACK(+[](GCancellable*, gpointer data) {
             static_cast<Work*>(data)->stopping = true;
         }), data, nullptr);
-        if (work.reload || work.probe)
-            work.id = baselineId(work.path, cancel);
-        if (!work.probe)
+        if (!work.reload && !work.probe && work.session.mode != Review::Mode::Staged)
+            work.result = CompareGitText(work.result.baseline, work.buffer, work.stopping);
+        else if (work.session.mode != Review::Mode::Working && work.session.contains(work.path))
         {
-            auto baseline = work.result.baseline;
-            if (work.reload)
-                baseline = work.id ? baselineFor(work.path, *work.id, cancel) : nullptr;
-            work.result = CompareGitText(baseline, work.buffer, work.stopping);
+            try
+            {
+                auto name = std::filesystem::path(work.path).lexically_relative(work.session.root);
+                auto [base, staged] = work.session.texts(name, work.stopping);
+                work.id = ReviewPlatform::fingerprint(base) + (staged ? ReviewPlatform::fingerprint(*staged) : "");
+                Encoding encoding;
+                if (!work.probe && decodeFile(base, encoding, nullptr) && (!staged || decodeFile(*staged, encoding, nullptr)))
+                    work.result = CompareReviewText(NormalizeGitText(base), staged, work.buffer, work.stopping);
+            }
+            catch (const std::exception&) { work.result = {}; }
+        }
+        else
+        {
+            if (work.reload || work.probe)
+                work.id = baselineId(work.path, cancel);
+            if (!work.probe)
+            {
+                auto baseline = work.result.baseline;
+                if (work.reload)
+                    baseline = work.id ? baselineFor(work.path, *work.id, cancel) : nullptr;
+                work.result = CompareGitText(baseline, work.buffer, work.stopping);
+            }
         }
         if (id)
             g_cancellable_disconnect(cancel, id);
@@ -176,6 +199,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
         auto* work = new Work{weak_from_this(), path,
             probe ? std::string{} : std::string(static_cast<const char*>(editor.CharacterPointer()), length),
             reload, {overlay.baseline, {}}, probe};
+        work->session = session;
         auto* task = g_task_new(nullptr, cancel, done, nullptr);
         g_task_set_task_data(task, work, [](gpointer data) { delete static_cast<Work*>(data); });
         g_task_run_in_thread(task, run);
@@ -185,6 +209,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
 
 GitChanges::GitChanges(Scintilla::ScintillaCall& editor) : state(std::make_shared<State>(editor))
 {
+    editor.SetMouseDwellTime(550);
     editor.SetMarginWidthN(1, 10);
     editor.SetMarginMaskN(1, (1 << added) | (1 << changed) | (1 << removed));
     editor.SetMarginSensitiveN(1, true);
@@ -214,10 +239,72 @@ void GitChanges::setVisible(bool visible)
     refresh(true);
 }
 
+void GitChanges::setSession(const Review::Session& session)
+{
+    cancelBlame();
+    dismissDeletion();
+    state->session = session;
+    state->overlay = {};
+    state->paint();
+    Review::paintNotes(state->editor, session, state->path);
+    refresh(true);
+}
+
+bool GitChanges::revert(int line)
+{
+    return Review::revert(state->editor, state->overlay, line);
+}
+
+void GitChanges::cancelBlame()
+{
+    if (state->hover) *state->hover = true;
+    if (state->showingBlame) state->editor.CallTipCancel();
+    state->showingBlame = false;
+}
+
+void GitChanges::blame(int line)
+{
+    cancelBlame();
+    if (state->path.empty() || line < 0 || state->editor.CallTipActive()) return;
+    if (state->editor.Modify())
+    {
+        state->editor.CallTipShow(state->editor.PositionFromLine(line), "Save to refresh line history");
+        state->showingBlame = true;
+        return;
+    }
+    struct Request
+    {
+        std::weak_ptr<State> owner;
+        std::shared_ptr<std::atomic_bool> stop;
+        std::string path;
+        int line;
+        std::string text;
+    };
+    state->hover = std::make_shared<std::atomic_bool>(false);
+    auto* task = g_task_new(nullptr, nullptr, +[](GObject*, GAsyncResult* result, gpointer) {
+        auto& work = *static_cast<Request*>(g_task_get_task_data(G_TASK(result)));
+        auto owner = work.owner.lock();
+        if (!owner || *work.stop || work.text.empty() || owner->editor.CallTipActive()) return;
+        owner->editor.CallTipShow(owner->editor.PositionFromLine(work.line), work.text.c_str());
+        owner->showingBlame = true;
+    }, nullptr);
+    g_task_set_task_data(task, new Request{state, state->hover, state->path, line, {}},
+                         [](gpointer p) { delete static_cast<Request*>(p); });
+    g_task_run_in_thread(task, +[](GTask* task, gpointer, gpointer data, GCancellable*) {
+        auto& work = *static_cast<Request*>(data);
+        try { work.text = Review::blame(work.path, work.line + 1, *work.stop); }
+        catch (const std::exception&) {}
+        g_task_return_boolean(task, TRUE);
+    });
+    g_object_unref(task);
+}
+
 void GitChanges::setFile(GFile* file)
 {
     char* path = file ? g_file_get_path(file) : nullptr;
+    cancelBlame();
     state->path = path ? path : "";
+    Review::paintNotes(state->editor, state->session, state->path);
     g_free(path);
     state->overlay = {};
     state->paint();
@@ -237,6 +324,8 @@ void GitChanges::refresh(bool reloadBaseline)
 
 void GitChanges::pollBaseline()
 {
+    if (state->session.mode != Review::Mode::Working && state->session.mode != Review::Mode::Staged &&
+        state->session.contains(state->path)) return;
     if (state->visible && !state->path.empty() && !state->cancel && !state->timer &&
         fitsGitOverlay(state->editor.Length(), state->editor.LineCount()))
         state->start(true);

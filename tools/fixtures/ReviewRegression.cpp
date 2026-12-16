@@ -1,10 +1,112 @@
 #include "Scanner.h"
 #include "ScannerPlatform.h"
+#include "Session.h"
 #include <fstream>
 #include <iostream>
 #include <vector>
 
 namespace fs = std::filesystem;
+static void checkSession()
+{
+    ReviewPlatform::TempDirectory temp;
+    const auto repo = temp.path / "repo";
+    auto folder = repo / "some source";
+    fs::create_directories(folder);
+    const auto path = folder / "first file.cpp";
+    const auto second = folder / "other.cpp";
+    std::atomic_bool stop{false};
+    auto git = [&](std::vector<fs::path> args) {
+        auto result = ReviewPlatform::run(ReviewPlatform::gitExecutable(), args, repo, temp.path / "log", stop);
+        if (result.code) throw std::runtime_error("Review Git setup failed");
+        return result.output;
+    };
+    auto save = [&](const fs::path& file, const char* text) { std::ofstream(file, std::ios::binary) << text; };
+    git({"init", "-q", "-b", "main"});
+    git({"config", "core.autocrlf", "false"});
+    git({"config", "user.name", "Reviewer"});
+    git({"config", "user.email", "test@example.invalid"});
+    save(path, "a\nb\nc\n");
+    save(second, "unchanged\n");
+    save(repo / ".gitignore", "*.ignored\n");
+    git({"add", "."});
+    git({"commit", "-qm", "original"});
+    if (Review::blame(path, 2, stop).find("Reviewer") == std::string::npos)
+        throw std::runtime_error("Blame missed the original author");
+    git({"checkout", "-qb", "feature"});
+    save(path, "a\nstaged\nc\n");
+    git({"add", "."});
+    save(path, "extra\na\nstaged\nc\n");
+    save(folder / "new.rs", "fn main() {}\n");
+    save(folder / "extra.ignored", "ignored");
+    fs::remove(second);
+    Review::Session review(folder, temp.path);
+    auto files = review.changes(stop);
+    auto name = path.filename();
+    if (files.size() != 3 || files.at(name).added != 2 || files.at(name).removed != 1 ||
+        files.at(second.filename()).kind != 'D' || files.at("new.rs").kind != '?')
+        throw std::runtime_error("Working tree counts or subfolder paths are wrong");
+    review.select(Review::Mode::Staged);
+    auto staged = review.changes(stop);
+    auto diff = review.overlay(name, stop);
+    if (staged.size() != 1 || staged.at(name).added != 1 || diff.hunks.size() != 1 ||
+        diff.hunks.front().line != 2 || diff.hunks.front().start >= 0)
+        throw std::runtime_error("Staged changes mixed with later edits");
+    review.select(Review::Mode::Working);
+    review.mark(name, files.at(name), true);
+    Review::Session reopened(folder, temp.path);
+    if (!reopened.changes(stop).at(name).reviewed)
+        throw std::runtime_error("Review progress did not survive reopening");
+    review.note(name, 2, "A \"local\" comment");
+    if (reopened.markdown().find("first file.cpp:2") == std::string::npos ||
+        reopened.notes().at({name, 2}) != "A \"local\" comment") throw std::runtime_error("Lost a review note");
+    reopened.note(name, 2, "");
+    if (!review.markdown().empty()) throw std::runtime_error("Did not clear the note");
+    const auto status = git({"status", "--porcelain=v1"});
+    review.saveCheckpoint(stop);
+    if (!review.changes(stop).empty() || git({"status", "--porcelain=v1"}) != status)
+        throw std::runtime_error("Snapshot modified the worktree or index");
+    stop = true;
+    bool cancelled = false;
+    try { review.saveCheckpoint(stop); }
+    catch (const std::exception&) { cancelled = true; }
+    stop = false;
+    if (!cancelled) throw std::runtime_error("Checkpoint ignored cancellation");
+    git({"add", "-A"});
+    git({"commit", "-qm", "agent changes"});
+    reopened.select(Review::Mode::Checkpoint);
+    if (!reopened.changes(stop).empty()) throw std::runtime_error("A commit invalidated the checkpoint");
+    save(path, "a\nb\nc\n");
+    save(second, "unchanged\n");
+    fs::remove(folder / "new.rs");
+    auto delta = reopened.changes(stop);
+    if (delta.size() != 3 || delta.at(name).added != 1 || delta.at(second.filename()).kind != 'A' ||
+        delta.at("new.rs").kind != 'D' || reopened.overlay(name, stop).hunks.empty())
+        throw std::runtime_error("Checkpoint missed edits restored to an earlier commit");
+    reopened.select(Review::Mode::Working);
+    if (!reopened.changes(stop).at(name).outdated) throw std::runtime_error("Stale reviewed status was not reset");
+    for (auto mode : {Review::Mode::Previous, Review::Mode::Main, Review::Mode::Commit})
+    {
+        reopened.select(mode, "main");
+        if (!reopened.changes(stop).empty()) throw std::runtime_error("A commit comparison missed the restored baseline");
+    }
+    bool rejected = false;
+    try { reopened.select(Review::Mode::Commit, "--all"); }
+    catch (const std::exception&) { rejected = true; }
+    if (!rejected || !reopened.changes(stop).empty()) throw std::runtime_error("Bad revision changed comparison");
+    reopened.select(Review::Mode::Checkpoint);
+    save(folder / "followup.go", "package followup\n");
+    reopened.mark("followup.go", reopened.changes(stop).at("followup.go"), true);
+    git({"add", "-A"});
+    if (!reopened.changes(stop).at("followup.go").reviewed)
+        throw std::runtime_error("Staging unchanged content invalidated review progress");
+    git({"commit", "-qm", "follow-up changes"});
+    if (!reopened.changes(stop).at("followup.go").reviewed)
+        throw std::runtime_error("Committing unchanged content invalidated review progress");
+    save(folder / "followup.go", "package edited\n");
+    if (!reopened.changes(stop).at("followup.go").outdated)
+        throw std::runtime_error("A new edit did not reopen a reviewed file");
+}
+
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv)
 #else
@@ -19,6 +121,7 @@ int main(int argc, char** argv)
     int  result   = 1;
     try
     {
+        checkSession();
         fs::current_path(root);
         std::atomic_bool stop{false};
         auto git = [&](std::vector<fs::path> args) {
@@ -49,6 +152,15 @@ int main(int argc, char** argv)
             if(f.detail.starts_with(L"nullPointer")) nullPointer=true; }, [](auto) {});
         if (!inGit || summary != L"2 saved files reviewed" || clones != 1 || numbers != 4 || changed != 3 || !nullPointer)
             throw std::runtime_error("Unexpected workspace findings");
+        ReviewPlatform::TempDirectory data;
+        Review::Session baseline(root, data.path);
+        baseline.saveCheckpoint(stop);
+        changed = 0;
+        Scan(root, engine, stop, inGit, [&](Finding finding) {
+            if (finding.first.changed || finding.other.changed) ++changed;
+        }, [](auto) {}, &baseline);
+        if (changed) throw std::runtime_error("Analysis ignored the selected checkpoint");
+        std::cout << "Passed review checkpoints, progress, notes, staged and branch comparisons, blame\n";
         std::cout << "Passed duplicate, near-match, magic-number, Cppcheck and Git filtering checks\n";
         result = 0;
     }
