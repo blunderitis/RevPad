@@ -9,11 +9,12 @@ namespace Review
 // dispatch workspace status notifications. Only the UI adopts its result.
 struct Work
 {
-    enum class Job { Checkpoint, Ranges, Files };
+    enum class Job { Checkpoint, Ranges, Files, Signatures };
     const Job operation;
     Session session;
     Ranges ranges;
     Changes files;
+    std::vector<SignatureSource> sources;
     std::atomic_bool stop{false};
     std::future<void> worker;
 
@@ -21,6 +22,7 @@ struct Work
         switch (job)
         {
             case Job::Checkpoint: session.saveCheckpoint(stop); break;
+            case Job::Signatures: sources = session.signatureSources(stop); break;
             case Job::Ranges: ranges = session.ranges(stop); break;
             case Job::Files: files = session.changes(stop); break;
         }

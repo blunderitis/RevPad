@@ -52,6 +52,19 @@ struct ReviewDialog
     std::vector<std::wstring> choices;
     std::wstring text;
     int selected = 0;
+    std::vector<std::pair<std::wstring, std::wstring>> comparisons;
+
+    void preview(HWND dlg) const
+    {
+        if (comparisons.empty()) return;
+        auto list = GetDlgItem(dlg, IDC_SETTINGSLIST);
+        const auto row = SendMessageW(list, LB_GETCURSEL, 0, 0);
+        const auto index = row == LB_ERR ? LB_ERR : SendMessageW(list, LB_GETITEMDATA, row, 0);
+        const auto* change = static_cast<size_t>(index) < comparisons.size() ? &comparisons[index] : nullptr;
+        SetDlgItemTextW(dlg, IDC_SIGNATURE_BEFORE, !change ? L"" : change->first.empty() ? L"New function" : change->first.c_str());
+        SetDlgItemTextW(dlg, IDC_SIGNATURE_AFTER, !change ? L"" : change->second.empty() ? L"Removed" : change->second.c_str());
+        EnableWindow(GetDlgItem(dlg, IDOK), change && !change->second.empty());
+    }
 
     static INT_PTR CALLBACK procedure(HWND dlg, UINT message, WPARAM wParam, LPARAM lParam)
     {
@@ -84,8 +97,11 @@ struct ReviewDialog
             dialog->text.resize(size);
             if (!dialog->choices.empty()) dialog->filter(dlg);
         }
+        else if (id == IDC_SETTINGSLIST && HIWORD(wParam) == LBN_SELCHANGE)
+            dialog->preview(dlg);
         else if (id == IDOK || (id == IDC_SETTINGSLIST && HIWORD(wParam) == LBN_DBLCLK))
         {
+            if (!IsWindowEnabled(GetDlgItem(dlg, IDOK))) return TRUE;
             if (!dialog->choices.empty())
             {
                 auto list = GetDlgItem(dlg, IDC_SETTINGSLIST);
@@ -106,16 +122,19 @@ struct ReviewDialog
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
         for (size_t i = 0; i < choices.size(); ++i)
         {
-            if (!text.empty() && !StrStrIW(choices[i].c_str(), text.c_str())) continue;
+            if (!text.empty() && !StrStrIW(choices[i].c_str(), text.c_str()) &&
+                (comparisons.empty() || (!StrStrIW(comparisons[i].first.c_str(), text.c_str()) &&
+                                         !StrStrIW(comparisons[i].second.c_str(), text.c_str())))) continue;
             auto row = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choices[i].c_str()));
             if (row >= 0) SendMessageW(list, LB_SETITEMDATA, row, static_cast<LPARAM>(i));
         }
         SendMessageW(list, LB_SETCURSEL, 0, 0);
+        preview(dlg);
     }
 
     bool show(HWND parent)
     {
-        auto resource = choices.empty() ? IDD_REVIEW_TEXT : IDD_REVIEW_TOOLS;
+        auto resource = !comparisons.empty() ? IDD_SIGNATURE_CHANGES : choices.empty() ? IDD_REVIEW_TEXT : IDD_REVIEW_TOOLS;
         return DialogBoxParamW(g_hInst, MAKEINTRESOURCEW(resource), parent, procedure, reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 };
@@ -186,7 +205,7 @@ void CMainWindow::ReviewCommand(UINT id)
                 L"Branch point with main", L"Specific commit, tag or branch...", L"Last checkpoint",
                 L"Save checkpoint from saved files", L"Mark reviewed and advance",
                 m_review.hideReviewed ? L"Show reviewed files" : L"Hide reviewed files",
-                L"Changed functions", L"Edit review note", L"Copy review as Markdown", L"Run tests",
+                L"Changed functions", L"Edit review note", L"Copy review as Markdown", L"Run tests", L"Run test at caret", L"Signature changes",
                 L"Toggle reviewed by filename (including deleted files)"}};
             dialog.selected = static_cast<int>(m_review.mode);
             if (!dialog.show(*this)) return;
@@ -210,7 +229,7 @@ void CMainWindow::ReviewCommand(UINT id)
             if (dialog.selected >= Review::comparisonCount)
             {
                 constexpr UINT actions[] = {cmdSaveCheckpoint, cmdMarkReviewed, cmdHideReviewed, cmdChangedFunctions,
-                                            cmdReviewNote, cmdCopyReview, cmdRunTests};
+                                            cmdReviewNote, cmdCopyReview, cmdRunTests, cmdRunTestAtCaret, cmdSignatureChanges};
                 DoCommand(actions[dialog.selected - Review::comparisonCount], 0);
                 return;
             }
@@ -269,21 +288,29 @@ void CMainWindow::ReviewCommand(UINT id)
             sci.CopyText(static_cast<Scintilla::Position>(text.size()), text.c_str());
             return;
         }
-        else if (id == cmdChangedFunctions)
+        else if (id == cmdChangedFunctions || id == cmdSignatureChanges)
         {
-            Review::Work work(m_review, Review::Work::Job::Ranges);
+            const bool signatures = id == cmdSignatureChanges;
+            Review::Work work(m_review, signatures ? Review::Work::Job::Signatures : Review::Work::Job::Ranges);
             if (!completeReviewWork(*this, work) || work.session.root != m_review.root) return;
             CScintillaWnd scratch(g_hRes);
             if (!scratch.InitScratch(g_hRes)) throw std::runtime_error("Cannot initialize function search.");
-            auto functions = Review::changedFunctions(m_review, work.ranges, scratch.Scintilla(), [](const auto& file) {
+            auto lookup = [](const auto& file) {
                 auto& styles = CLexStyles::Instance();
                 auto lang = styles.GetLanguageForPath(file.wstring());
                 return std::pair{styles.GetFunctionRegexForLang(lang), styles.GetFunctionRegexTrimForLang(lang)};
-            });
-            if (functions.empty()) throw std::runtime_error("No changed functions found in saved files.");
-            ReviewDialog dialog{L"Changed Functions"};
+            };
+            auto functions = signatures ? Review::changedSignatures(work.sources, scratch.Scintilla(), lookup)
+                                        : Review::changedFunctions(m_review, work.ranges, scratch.Scintilla(), lookup);
+            if (functions.empty()) throw std::runtime_error(signatures ? "No signature changes found in C/C++, Rust or Go."
+                                                                       : "No changed functions found in saved files.");
+            ReviewDialog dialog{signatures ? L"Signature Changes" : L"Changed Functions"};
             for (const auto& fn : functions)
-                dialog.choices.push_back(Wide(fn.label) + L"    " + fn.file.wstring() + L":" + std::to_wstring(fn.line));
+            {
+                dialog.choices.push_back(Wide(fn.label) + L"    " + fn.file.wstring() +
+                                         (fn.line ? L":" + std::to_wstring(fn.line) : L""));
+                if (signatures) dialog.comparisons.emplace_back(Wide(fn.before), Wide(fn.after));
+            }
             if (!dialog.show(*this)) return;
             const auto& fn = functions[dialog.selected];
             if (OpenFile((m_review.root / fn.file).wstring(), OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) >= 0)

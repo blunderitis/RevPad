@@ -5,8 +5,10 @@
 #include <vector>
 
 struct ChoiceRow { std::string title, detail; };
+struct ChoiceComparison { std::string before, after; };
 
 int chooseRow(GtkWindow* parent, const char* title, const char* prompt, const char* accept,
-              const std::vector<ChoiceRow>& rows, int initial = 0);
+              const std::vector<ChoiceRow>& rows, int initial = 0,
+              const std::vector<ChoiceComparison>& comparisons = {});
 
 void showSwitchList(GtkWindow* parent, const std::vector<ChoiceRow>& options);

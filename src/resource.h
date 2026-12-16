@@ -395,6 +395,9 @@
 #define IDC_EXCLUDEFOLDERS              1138
 #define IDD_REVIEW_TOOLS                4003
 #define IDD_REVIEW_TEXT                 4004
+#define IDD_SIGNATURE_CHANGES           4005
+#define IDC_SIGNATURE_BEFORE            4006
+#define IDC_SIGNATURE_AFTER             4007
 #define IDD_DEPENDENCIES                4002
 #define IDD_OPEN_RECENT                 4001
 #define IDC_UNRESOLVED_INCLUDES         1142

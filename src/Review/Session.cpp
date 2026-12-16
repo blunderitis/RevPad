@@ -520,6 +520,41 @@ std::pair<std::string, std::optional<std::string>> Session::texts(const fs::path
     return result;
 }
 
+std::vector<SignatureSource> Session::signatureSources(const std::atomic_bool& stop) const
+{
+    std::vector<SignatureSource> sources;
+    // The UI's Scintilla matcher needs both versions. Bound the text held
+    // while the worker is preparing the workspace for the UI thread.
+    constexpr size_t maxSourceBytes = 64 * 1024 * 1024;
+    size_t bytes = 0;
+    for (const auto& [file, change] : changes(stop, false))
+    {
+        if (stop) throw std::runtime_error("Cancelled");
+        const auto ext = file.extension();
+        if (ext != ".c" && ext != ".C" && ext != ".cpp" && ext != ".cc" && ext != ".cxx" &&
+            ext != ".h" && ext != ".hh" && ext != ".hpp" && ext != ".hxx" && ext != ".ipp" &&
+            ext != ".rs" && ext != ".go") continue;
+        const auto path = root / file;
+        if (mode != Mode::Staged && change.kind != 'D' &&
+            (!fs::is_regular_file(fs::symlink_status(path)) || fs::file_size(path) > GitOverlayMaxBytes)) continue;
+        std::string before, after;
+        try
+        {
+            auto versions = texts(file, stop);
+            before = std::move(versions.first);
+            if (versions.second) after = std::move(*versions.second);
+            else if (change.kind != 'D') after = read(path);
+        }
+        catch (const std::length_error&) { continue; } // Same size limit on either side of the diff.
+        if (before == after || before.find('\0') != before.npos || after.find('\0') != after.npos) continue;
+        bytes += before.size() + after.size();
+        if (bytes > maxSourceBytes)
+            throw std::runtime_error("More than 64 MiB of changed source. Open a smaller workspace folder.");
+        sources.push_back({file, std::move(before), std::move(after)});
+    }
+    return sources;
+}
+
 GitOverlay Session::overlay(const fs::path& file, const std::atomic_bool& stop) const
 {
     auto [base, staged] = texts(file, stop);

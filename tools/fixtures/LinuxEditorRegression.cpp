@@ -322,6 +322,58 @@ void checkReview(const fs::path& home)
     g_object_unref(app);
 }
 
+void checkLanguageServers(GtkApplication* app, GtkWindow* frame, GtkNotebook* book, const fs::path& directory)
+{
+    fs::create_directories(directory / "src");
+    // Use one root for both languages. Switching files must switch servers.
+    for (bool rust : {true, false})
+    {
+        const auto exe = ReviewPlatform::findTool(rust ? "rust-analyzer" : "gopls");
+        if (exe.empty() || ReviewPlatform::findTool(rust ? "cargo" : "go").empty()) continue;
+        // A rustup proxy can be on PATH even without the component installed.
+        if (ReviewPlatform::run(exe, {rust ? "--version" : "version"}, directory, directory / "version", false).code) continue;
+        const auto main = directory / (rust ? "src/main.rs" : "main.go");
+        const auto other = directory / (rust ? "src/helper.rs" : "helper.go");
+        std::ofstream(directory / (rust ? "Cargo.toml" : "go.mod")) << (rust ?
+            "[package]\nname='navigation'\nversion='0.1.0'\nedition='2021'\n" : "module example.test/navigation\n\ngo 1.20\n");
+        const std::string source = rust ? "mod helper;\nfn main() { helper::sample(); }\n" :
+                                          "package main\nfunc main() { sample() }\n";
+        std::ofstream(main) << source;
+        std::ofstream(other) << (rust ? "pub fn sample() {}\n" : "package main\nfunc sample() {}\n");
+        open(app, directory);
+        open(app, main);
+        editor(book).GotoPos(static_cast<Scintilla::Position>(source.find("sample") + 1));
+        struct Observed { bool peek = false, references = false; } observed;
+        auto timer = g_timeout_add(50, +[](gpointer data) -> gboolean {
+            auto& seen = *static_cast<Observed*>(data);
+            auto* windows = gtk_window_list_toplevels();
+            for (auto* item = windows; item; item = item->next)
+            {
+                auto* widget = GTK_WIDGET(item->data);
+                if (!GTK_IS_DIALOG(widget) || !gtk_widget_get_visible(widget)) continue;
+                auto* dialog = GTK_DIALOG(widget);
+                const auto* title = gtk_window_get_title(GTK_WINDOW(widget));
+                if (g_strcmp0(title, "Peek Definition") == 0) seen.peek = true;
+                else if (g_strcmp0(title, "Symbol Locations") == 0)
+                {
+                    auto* view = GTK_TREE_VIEW(childOfType(widget, GTK_TYPE_TREE_VIEW));
+                    seen.references = view && gtk_tree_model_iter_n_children(gtk_tree_view_get_model(view), nullptr) >= 2;
+                }
+                else if (!gtk_dialog_get_widget_for_response(dialog, GTK_RESPONSE_CLOSE)) continue;
+                gtk_dialog_response(dialog, GTK_RESPONSE_CANCEL);
+            }
+            g_list_free(windows);
+            return G_SOURCE_CONTINUE;
+        }, &observed);
+        for (auto action : {"peek", "references", "definition"})
+            g_action_group_activate_action(G_ACTION_GROUP(frame), action, nullptr);
+        g_source_remove(timer);
+        check(observed.peek && observed.references &&
+              std::string_view(gtk_window_get_title(frame)).find(other.filename().string()) != std::string_view::npos,
+              rust ? "rust-analyzer failed the cross-file navigation test" : "gopls failed the cross-file navigation test");
+    }
+}
+
 void checkProjectTools(const fs::path& home)
 {
     // Exercise both early exits while the child is still producing output.
@@ -379,6 +431,8 @@ void checkProjectTools(const fs::path& home)
     std::ofstream(cpp) << "int main() {\nreturn missing;\n}\n";
     std::ofstream(rust) << "fn main() {\nlet _ = missing;\nlet _: Option<i32> = None; let _ = r\"raw\"; if false { println!(\"{}\", 42); } // note\n}\n";
     std::ofstream(go) << "package main\nfunc main() { _ = missing }\nvar sample = `raw`\nfunc more(v int) { if true { println(42) } } // note\n";
+    check(LanguageServer::projectRoot(root, rust) == root / "rust" && LanguageServer::projectRoot(root, go) == root / "go" &&
+          LanguageServer::projectRoot(root, cpp) == root, "Mixed-language lookup selected the wrong project");
     auto* app = createRevPadApplication();
     g_application_set_flags(G_APPLICATION(app), static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN | G_APPLICATION_NON_UNIQUE));
     check(g_application_register(G_APPLICATION(app), nullptr, nullptr), "Could not register build test");
@@ -457,6 +511,7 @@ void checkProjectTools(const fs::path& home)
         check(sci.LineFromPosition(sci.CurrentPos()) == 1, "Build diagnostic opened the wrong source line");
         gtk_widget_destroy(dialog);
     }
+    checkLanguageServers(app, frame, book, home / "navigation");
     gtk_widget_destroy(GTK_WIDGET(frame));
     g_object_unref(app);
     std::atomic_bool stop{false};
@@ -497,6 +552,27 @@ void checkProjectTools(const fs::path& home)
             if (finding.first.file == test && finding.first.line == (file == cpp ? 2 : file == rust ? 5 : 3)) jump = true;
         }, [](auto) {}, true);
         check(jump && failed.starts_with(L"Tests failed"), "Test failure did not provide a navigable source line");
+        if (file == rust || file == go)
+        {
+            const bool cargo = file == rust;
+            const auto name = cargo ? "accept" : "TestAccept";
+            std::ofstream(test, std::ios::app) << (cargo ?
+                "mod units {\n#[test]\nfn accept() {}\n#[test]\nfn accept_extra() { panic!(\"wrong test\"); }\n}\n" :
+                "func TestAccept(t *testing.T) {}\nfunc TestAcceptExtra(t *testing.T) { t.Error(\"wrong test\") }\n");
+            auto focused = BuildProject(root, test, stop, [](Finding) {}, [](auto) {}, true, name);
+            check(focused == L"Tests passed", "Run Test at Caret ran another test or could not resolve the selected test");
+            std::ofstream(test, std::ios::app) << (cargo ?
+                "#[test]\n#[ignore]\nfn skipped() {}\n" :
+                "func TestSkipped(t *testing.T) { t.Skip() }\n");
+            auto skipped = BuildProject(root, test, stop, [](Finding) {}, [](auto) {}, true, cargo ? "skipped" : "TestSkipped");
+            check(skipped.starts_with(L"The selected test did not run"), "Skipped test was reported as passing");
+            if (cargo)
+            {
+                std::ofstream(test, std::ios::app) << "#[test]\nfn accept() {}\n";
+                auto ambiguous = BuildProject(root, test, stop, [](Finding) {}, [](auto) {}, true, name);
+                check(ambiguous.starts_with(L"Several tests"), "Ambiguous Rust test names should require a choice");
+            }
+        }
         if (file == go) fs::remove(test);
         if (file == rust) std::ofstream(test) << "fn main() {\n let unused_name = 42;\n}\n";
     }
@@ -1668,6 +1744,37 @@ void run(const fs::path& home)
         auto functions = Review::changedFunctions(review, review.ranges(false), scratch, [](const fs::path& file) {
             return functionDefinition(languageForFile(file.filename().string()));
         });
+        auto signatures = Review::changedSignatures({
+            {"sample.cpp", "int foo(int n) { return n; }\nint foo(float n) { return 1; }\n",
+                           "int foo(float n) { return 2; }\nlong foo(int n) { return n; }\n"},
+            {"api.h", "bool enabled(int n);\n", "bool enabled(long n);\n"},
+            {"lib.rs", "pub fn parse(input: &str) -> i32 { 0 }\n", "pub fn parse(input: &str) -> i64 { 0 }\n"},
+            {"old.rs", "fn obsolete() {}\n", ""},
+            {"service.go", "func (s *Server) Start(n int) error { return nil }\n",
+                           "func (s *Server) Start(n int64) error { return nil }\nfunc NewThing() {}\n"},
+            {"body.go", "func Same() int { return 1 }\n", "func Same() int { return 2 }\n"}
+        }, scratch, [](const fs::path& file) { return functionDefinition(languageForFile(file.filename().string())); });
+        check(signatures.size() == 6, "Signature review included body edits or missed a definition");
+        check(signatures[0].before == "int foo(int n)" && signatures[0].after == "long foo(int n)" &&
+              signatures[0].line == 2, "Overload matching lost the return type or target line");
+        check(signatures[1].after == "bool enabled(long n)" && signatures[2].after == "pub fn parse(input: &str) -> i64",
+              "Signature review lost a declaration or Rust visibility");
+        check(signatures[3].line == 0 && signatures[3].after.empty() &&
+              signatures[4].label.ends_with("Server.Start") && signatures[5].before.empty(),
+              "Removed or added functions or Go receiver names are wrong");
+        scratch.SetText("#[tokio::test]\nasync fn selects_this() {\n  assert!(true);\n}\nfn helper() {}\n");
+        scratch.GotoLine(2);
+        check(Review::testAtCaret(scratch, "src/lib.rs") == "selects_this", "Lost the enclosing Rust test");
+        scratch.GotoLine(4);
+        check(Review::testAtCaret(scratch, "src/lib.rs").empty(), "Regular Rust function selected as a test");
+        scratch.SetText("func TestSelect(t *testing.T) {\n  t.Log(1)\n}\nfunc TestMain(m *testing.M) {}\n");
+        scratch.GotoLine(1);
+        check(Review::testAtCaret(scratch, "sample_test.go") == "TestSelect" &&
+              Review::testAtCaret(scratch, "sample.go").empty(), "Go test selection ignored the filename");
+        scratch.GotoLine(2);
+        check(Review::testAtCaret(scratch, "sample_test.go") == "TestSelect", "Go test closing line was missed");
+        scratch.GotoLine(3);
+        check(Review::testAtCaret(scratch, "sample_test.go").empty(), "Go package harness selected as a test");
         scratch.SetText("first\nsecond\n");
         review.note("foo.cpp", 2, "Check this");
         Review::paintNotes(scratch, review, src / "foo.cpp");

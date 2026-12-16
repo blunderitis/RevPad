@@ -31,6 +31,7 @@
 #include "Drafts.h"
 #include "SessionUndo.h"
 #include "ClangLookup.h"
+#include "../ClangProtocol.h"
 #include "CodeReview.h"
 #include "DependencyView.h"
 #include "EditCommands.h"
@@ -678,6 +679,12 @@ void lookupSymbol(GSimpleAction* action, GVariant*, gpointer data)
     if (!path)
         return;
 
+    auto* activePath = g_file_get_path(tab.file);
+    if (!activePath) { g_free(path); return; }
+    const auto tool = LanguageServer::tool(activePath);
+    const auto project = LanguageServer::projectRoot(path, activePath);
+    g_free(activePath);
+    g_free(path);
     std::vector<SourceBuffer> buffers;
     auto append = [&](EditorTab& doc) {
         auto* uri = g_file_get_uri(doc.file);
@@ -690,8 +697,12 @@ void lookupSymbol(GSimpleAction* action, GVariant*, gpointer data)
     for (int i = 0; i < gtk_notebook_get_n_pages(book); ++i)
     {
         auto* other = tabAt(book, i);
-        if (other != &tab && other->file && other->editor.Lexer() == 3 && g_file_is_native(other->file))
+        if (other == &tab || !other->file || !g_file_is_native(other->file)) continue;
+        auto* otherPath = g_file_get_path(other->file);
+        if (otherPath && LanguageServer::tool(otherPath) == tool &&
+            (tool == LanguageServer::Tool::Clangd ? other->editor.Lexer() == 3 : LanguageServer::contains(project, otherPath)))
             append(*other);
+        g_free(otherPath);
     }
     auto pos = tab.editor.CurrentPos();
     auto line = tab.editor.LineFromPosition(pos);
@@ -701,9 +712,8 @@ void lookupSymbol(GSimpleAction* action, GVariant*, gpointer data)
     std::string_view command = g_action_get_name(G_ACTION(action));
     auto kind = command == "corresponding" ? LookupKind::CorrespondingFile :
         command == "references" ? LookupKind::References : LookupKind::Definition;
-    bool found = client->lookup(GTK_WINDOW(frame), path, std::move(buffers), line, column,
+    bool found = client->lookup(GTK_WINDOW(frame), project.string(), std::move(buffers), line, column,
         kind, destination);
-    g_free(path);
     if (found)
     {
         auto* file = g_file_new_for_uri(destination.uri.c_str());
@@ -802,9 +812,9 @@ bool completeReviewWork(GtkWindow* parent, Review::Work& work)
     return work.finish();
 }
 
-void showChangedFunctions(GtkWidget* frame, const Review::Session& session)
+void showChangedFunctions(GtkWidget* frame, const Review::Session& session, bool signatures)
 {
-    Review::Work work(session, Review::Work::Job::Ranges);
+    Review::Work work(session, signatures ? Review::Work::Job::Signatures : Review::Work::Job::Ranges);
     if (!completeReviewWork(GTK_WINDOW(frame), work) || session.root != work.session.root) return;
     auto* widget = scintilla_object_new();
     g_object_ref_sink(widget);
@@ -814,15 +824,21 @@ void showChangedFunctions(GtkWidget* frame, const Review::Session& session)
     scratch.SetFnPtr(reinterpret_cast<Scintilla::FunctionDirect>(
         scintilla_object_send_message(sci, SCI_GETDIRECTSTATUSFUNCTION, 0, 0)),
         scintilla_object_send_message(sci, SCI_GETDIRECTPOINTER, 0, 0));
-    const auto functions = Review::changedFunctions(session, work.ranges, scratch, [](const auto& file) {
-        return functionDefinition(languageForFile(file.filename().string()));
-    });
-    if (functions.empty()) throw std::runtime_error("No changed functions found in saved files.");
+    auto lookup = [](const auto& file) { return functionDefinition(languageForFile(file.filename().string())); };
+    const auto functions = signatures ? Review::changedSignatures(work.sources, scratch, lookup)
+                                      : Review::changedFunctions(session, work.ranges, scratch, lookup);
+    if (functions.empty()) throw std::runtime_error(signatures ? "No signature changes found in C/C++, Rust or Go."
+                                                               : "No changed functions found in saved files.");
     std::vector<ChoiceRow> rows;
+    std::vector<ChoiceComparison> comparisons;
     for (const auto& fn : functions)
-        rows.push_back({fn.label, fn.file.string() + ":" + std::to_string(fn.line)});
-    const int choice = chooseRow(GTK_WINDOW(frame), "Changed Functions", "Find a function or file", "_Go", rows);
-    if (choice < 0) return;
+    {
+        rows.push_back({fn.label, fn.file.string() + (fn.line ? ":" + std::to_string(fn.line) : "")});
+        if (signatures) comparisons.push_back({fn.before, fn.after});
+    }
+    const int choice = chooseRow(GTK_WINDOW(frame), signatures ? "Signature Changes" : "Changed Functions",
+                                 signatures ? "Find a name, type or file" : "Find a function or file", "_Go", rows, 0, comparisons);
+    if (choice < 0 || !functions[choice].line) return;
     const auto& fn = functions[choice];
     auto* file = g_file_new_for_path((session.root / fn.file).c_str());
     showWindow(gtk_window_get_application(GTK_WINDOW(frame)), file);
@@ -868,6 +884,7 @@ void reviewAction(GSimpleAction* action, GVariant*, gpointer data)
                 {session.hideReviewed ? "Show reviewed files" : "Hide reviewed files", "Git Changes"},
                 {"Changed functions", "Search all changed files"}, {"Edit review note", "Current line"},
                 {"Copy review as Markdown", "All local notes"}, {"Run tests", "Active project"},
+                {"Run test at caret", "Rust or Go"}, {"Signature changes", "Compare before and after"},
                 {"Toggle reviewed by filename", "Includes deleted files"}};
             int selected = chooseRow(parent, "Review Tools", "Choose a comparison or action", "_Apply", choices,
                                      static_cast<int>(session.mode));
@@ -905,7 +922,7 @@ void reviewAction(GSimpleAction* action, GVariant*, gpointer data)
                 return;
             }
             constexpr const char* actions[] = {"save-checkpoint", "mark-reviewed", "hide-reviewed", "changed-functions",
-                                                "review-note", "copy-review", "run-tests"};
+                                                "review-note", "copy-review", "run-tests", "run-test-at-caret", "signature-changes"};
             g_action_group_activate_action(G_ACTION_GROUP(frame), actions[selected - Review::comparisonCount], nullptr);
             return;
         }
@@ -929,8 +946,8 @@ void reviewAction(GSimpleAction* action, GVariant*, gpointer data)
             if (tab->modified()) throw std::runtime_error("Save the file before marking it reviewed.");
             markWorkspaceReviewed(pane, path);
         }
-        else if (command == "changed-functions")
-            showChangedFunctions(frame, session);
+        else if (command == "changed-functions" || command == "signature-changes")
+            showChangedFunctions(frame, session, command == "signature-changes");
         else if (command == "review-note")
         {
             if (!session.contains(path)) throw std::runtime_error("Choose a file in the active workspace.");
@@ -961,13 +978,30 @@ void codeReview(GSimpleAction* action, GVariant*, gpointer data)
 {
     auto* frame = GTK_WIDGET(data);
     auto* folder = workspaceFolder(workspacePane(frame));
-    auto* file = currentTab(frame)->file;
-    showCodeReview(GTK_WINDOW(frame), folder, file, g_str_equal(g_action_get_name(G_ACTION(action)), "build-project"), [](GtkApplication* app, GFile* file, int line) {
+    auto* tab = currentTab(frame);
+    auto* file = tab ? tab->file : nullptr;
+    const std::string_view command = g_action_get_name(G_ACTION(action));
+    std::string testName;
+    if (command == "run-test-at-caret")
+    {
+        auto* path = file ? g_file_get_path(file) : nullptr;
+        if (path && !tab->modified()) testName = Review::testAtCaret(tab->editor, path);
+        g_free(path);
+        if (testName.empty())
+        {
+            auto* dialog = gtk_message_dialog_new(GTK_WINDOW(frame), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
+                "Save the file and place the caret inside a Rust or Go test.");
+            gtk_dialog_run(GTK_DIALOG(dialog));
+            gtk_widget_destroy(dialog);
+            return;
+        }
+    }
+    showCodeReview(GTK_WINDOW(frame), folder, file, command == "build-project", [](GtkApplication* app, GFile* file, int line) {
         showWindow(app, file);
         auto* tab = currentTab(gtk_application_get_active_window(app));
         if (tab && tab->file && g_file_equal(file, tab->file))
             revealPosition(tab->editor, tab->editor.PositionFromLine(std::clamp<Scintilla::Line>(line - 1, 0, tab->editor.LineCount() - 1)));
-    }, g_str_equal(g_action_get_name(G_ACTION(action)), "run-tests"), workspaceReview(workspacePane(frame)));
+    }, command == "run-tests" || !testName.empty(), workspaceReview(workspacePane(frame)), testName);
 }
 
 void dependencies(GSimpleAction*, GVariant*, gpointer data)
@@ -2554,14 +2588,14 @@ GtkWidget* createWindow(GtkApplication* app)
         {"toggle-overtype", editAction}, {"select-zoom", selectZoom, "i"}, {"zoom-in", editAction}, {"zoom-out", editAction}, {"zoom-reset", editAction},
         {"follow-file", editAction, nullptr, "false"}, {"read-only", editAction, nullptr, "false"}, {"configure-shortcuts", configureShortcuts}, {"syntax-language", editAction}, {"functions", editAction}, {"document-format", editAction}, {"new-defaults", editAction}, {"auto-save", editAction, nullptr, "false"}, {"spell-check", editAction, nullptr, "false"}, {"spell-language", editAction}, {"spell-correct", editAction}, {"spell-comments", editAction, nullptr, "false"}, {"spell-uppercase", editAction, nullptr, "true"}, {"auto-braces", editAction, nullptr, "true"}, {"automatic-completion", editAction, nullptr, "true"}, {"completion", editAction}, {"snippet", editAction}, {"configure-snippets", editAction}, {"configure-styles", editAction}, {"multi-edit", editAction}, {"font", editAction}, {"font-smoothing", editAction, nullptr, "false"}, {"right-margin", editAction}, {"indentation-guides", editAction, nullptr, "true"}, {"line-numbers", editAction, nullptr, "true"}, {"theme", editAction, nullptr, "true"}, {"system-theme", editAction, nullptr, "false"}, {"wrap-indent", editAction, nullptr, "false"}, {"wrap", editAction, nullptr, "false"}, {"whitespace", editAction, nullptr, "false"}, {"eol", editAction, nullptr, "false"}, {"brace", editAction}, {"select-braces", editAction},
         {"review-refresh", reviewAction},
-        {"run-tests", codeReview},
+        {"run-tests", codeReview}, {"run-test-at-caret", codeReview},
         {"review-tools", reviewAction},
         {"save-checkpoint", reviewAction},
         {"mark-reviewed", reviewAction},
         {"hide-reviewed", reviewAction},
         {"review-note", reviewAction},
         {"copy-review", reviewAction},
-        {"changed-functions", reviewAction},
+        {"changed-functions", reviewAction}, {"signature-changes", reviewAction},
         {"revert-change", reviewAction},
         {"peek", lookupSymbol}, {"back", historyJump}, {"forward", historyJump}, {"dependencies", dependencies}, {"review", codeReview}, {"build-project", codeReview}, {"corresponding", lookupSymbol}, {"definition", lookupSymbol}, {"references", lookupSymbol}, {"find-folder", searchFolder}, {"find-file", searchFolder}, {"reveal-file", workspaceAction}, {"workspace", workspaceAction}, {"open-folder", workspaceAction}, {"select-tab", tabCommand, "i"}, {"tab-list", tabCommand}, {"close-all", tabCommand}, {"close-others", tabCommand}, {"close", tabCommand}, {"next-tab", tabCommand}, {"previous-tab", tabCommand},
                                     {"show-git-changes", editAction, nullptr, "true"}, {"next-change", navigateChange}, {"previous-change", navigateChange}, {"next-changed-file", navigateChangedFile}, {"previous-changed-file", navigateChangedFile}, {"new", newDocument}, {"new-copy", newDocument}, {"goto", goToLine}, {"open", chooseFile}, {"save", save}, {"save-as", save}, {"undo", history}, {"redo", history},

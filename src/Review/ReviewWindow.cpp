@@ -20,6 +20,7 @@ struct State
 {
     fs::path             root, engine, active;
     bool build = false, tests = false;
+    std::string testName;
     Review::Session session;
     HWND                 editor{}, dlg{}, list{};
     bool                 dark = false, high = false, complete = false, inGit = false;
@@ -224,7 +225,7 @@ INT_PTR CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             {
                 auto report = [s](Finding f) { std::lock_guard lock(s->mutex); s->pending.push_back(std::move(f)); };
                 auto status = [s](std::wstring text) { std::lock_guard lock(s->mutex); s->progress = std::move(text); };
-                result = s->build ? BuildProject(s->root, s->active, s->stop, report, status, s->tests) :
+                result = s->build ? BuildProject(s->root, s->active, s->stop, report, status, s->tests, s->testName) :
                                     Scan(s->root, s->engine, s->stop, git, report, status, &s->session);
             }
             catch (const std::exception& e)
@@ -346,7 +347,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             return 1;
         }
     }
-    if (argc == 6) state.active = argv[5];
+    if (argc == 6 || (state.tests && argc == 7)) state.active = argv[5];
+    if (state.tests && argc == 7) state.testName = Review::utf8(argv[6]);
     if (mode.ends_with(L"-file") && !state.active.empty())
         try { state.root = ProjectFolderForFile(state.active); } catch (const std::exception&) {}
     LocalFree(argv);

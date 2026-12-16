@@ -56,6 +56,9 @@ static void checkSession()
         throw std::runtime_error("Expected distinct status colors and accurate rename details");
     review.select(Review::Mode::Staged);
     auto staged = review.changes(stop);
+    auto input = review.signatureSources(stop);
+    if (input.size() != 1 || input[0].before != "a\nb\nc\n" || input[0].after != "a\nstaged\nc\n")
+        throw std::runtime_error("Signature comparison used unstaged edits for the staged comparison");
     auto diff = review.overlay(name, stop);
     if (staged.size() != 1 || staged.at(name).added != 1 || diff.hunks.size() != 1 ||
         diff.hunks.front().line != 2 || diff.hunks.front().start >= 0)
@@ -88,6 +91,10 @@ static void checkSession()
     save(second, "unchanged\n");
     fs::remove(folder / "new.rs");
     auto delta = reopened.changes(stop);
+    auto compared = reopened.signatureSources(stop);
+    if (compared.size() != 3 || compared[0].before != "extra\na\nstaged\nc\n" ||
+        compared[0].after != "a\nb\nc\n" || compared[1].file != "new.rs" || !compared[1].after.empty())
+        throw std::runtime_error("Signature comparison missed checkpoint contents or a deleted file");
     if (delta.size() != 3 || delta.at(name).added != 1 || delta.at(second.filename()).kind != 'A' ||
         delta.at("new.rs").kind != 'D' || reopened.overlay(name, stop).hunks.empty())
         throw std::runtime_error("Checkpoint missed edits restored to an earlier commit");

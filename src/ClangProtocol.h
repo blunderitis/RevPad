@@ -4,6 +4,9 @@
 #include <chrono>
 #include <cctype>
 #include <climits>
+#include <condition_variable>
+#include <filesystem>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +14,84 @@
 namespace ClangProtocol
 {
 constexpr auto requestTimeout = std::chrono::seconds(30);
+}
+
+namespace LanguageServer
+{
+enum class Tool { Clangd, RustAnalyzer, Gopls };
+
+inline Tool tool(const std::filesystem::path& file)
+{
+    if (file.extension() == ".rs") return Tool::RustAnalyzer;
+    if (file.extension() == ".go") return Tool::Gopls;
+    return Tool::Clangd;
+}
+
+// rust-analyzer answers requests before Cargo metadata is ready. Allow
+// the first empty result to be retried once the server reports readiness.
+struct Startup
+{
+    bool notified = false;
+    bool indexed = false;
+
+    void status(bool quiescent)
+    {
+        notified = true;
+        indexed |= quiescent;
+    }
+
+    bool wait(std::mutex& mutex, std::condition_variable& ready, const bool& closed)
+    {
+        std::unique_lock lock(mutex);
+        // Older servers can ignore the optional status capability.
+        ready.wait_for(lock, std::chrono::seconds(1), [&] { return closed || notified; });
+        if (notified && !indexed)
+            ready.wait_for(lock, ClangProtocol::requestTimeout, [&] { return closed || indexed; });
+        return !closed && indexed;
+    }
+};
+
+constexpr const char* executable(Tool server)
+{
+    if (server == Tool::RustAnalyzer) return "rust-analyzer";
+    if (server == Tool::Gopls) return "gopls";
+    return "clangd";
+}
+
+constexpr const char* languageId(Tool server, bool c)
+{
+    if (server == Tool::RustAnalyzer) return "rust";
+    if (server == Tool::Gopls) return "go";
+    return c ? "c" : "cpp";
+}
+
+inline bool contains(const std::filesystem::path& root, const std::filesystem::path& file)
+{
+    const auto relative = file.lexically_relative(root);
+    return !relative.empty() && *relative.begin() != "..";
+}
+
+// A monorepo can have a Cargo project and several Go modules. Start the
+// server in the selected file's project and keep unrelated tabs out of it.
+inline std::filesystem::path projectRoot(const std::filesystem::path& workspace, const std::filesystem::path& file)
+{
+    const auto server = tool(file);
+    if (server == Tool::Clangd) return workspace;
+    const bool inside = contains(workspace, file);
+    for (auto dir = file.parent_path(); !dir.empty(); dir = dir.parent_path())
+    {
+        std::error_code error;
+        if (server == Tool::RustAnalyzer ? std::filesystem::is_regular_file(dir / "Cargo.toml", error) :
+            (std::filesystem::is_regular_file(dir / "go.mod", error) || std::filesystem::is_regular_file(dir / "go.work", error)))
+            return dir;
+        if (dir == dir.root_path() || dir == workspace || std::filesystem::exists(dir / ".git", error)) break;
+    }
+    return inside ? workspace : file.parent_path();
+}
+}
+
+namespace ClangProtocol
+{
 constexpr size_t maxMessageBytes = 64 * 1024 * 1024;
 
 inline std::optional<int> integer(double value)

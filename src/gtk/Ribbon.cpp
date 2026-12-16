@@ -152,6 +152,8 @@ constexpr Command commands[] = {
     {"zoom-in", "Zoom In", "<Primary>plus|<Primary>equal|<Primary>KP_Add", "Other", "Zoom", "zoom-in"},
     {"zoom-out", "Zoom Out", "<Primary>minus|<Primary>KP_Subtract", "Other", "Zoom", "zoom-out"},
     {"zoom-reset", "Actual Size", "<Primary>0|<Primary>KP_0", "Other", "Zoom", "zoom-original"},
+    {"signature-changes", "Signature Changes", "<Alt><Shift>F8"},
+    {"run-test-at-caret", "Run Test at Caret", "<Alt><Shift>F7"},
     {"configuration", "Preferences", "<Primary><Alt>comma"},
     {"toggle-ribbon", "Show or Hide Ribbon", "<Primary>F1"},
     {"save-all", "Save All", "<Primary><Shift>s"},

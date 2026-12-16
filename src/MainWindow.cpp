@@ -2060,6 +2060,7 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
         case cmdHideReviewed:
         case cmdReviewNote:
         case cmdCopyReview:
+        case cmdSignatureChanges:
         case cmdChangedFunctions:
         case cmdRevertChange:
             ReviewCommand(id);
@@ -2212,6 +2213,7 @@ bool CMainWindow::Initialize()
     CCommandHandler::Instance().AddCommand(cmdHideReviewed);
     CCommandHandler::Instance().AddCommand(cmdReviewNote);
     CCommandHandler::Instance().AddCommand(cmdCopyReview);
+    CCommandHandler::Instance().AddCommand(cmdSignatureChanges);
     CCommandHandler::Instance().AddCommand(cmdChangedFunctions);
     CCommandHandler::Instance().AddCommand(cmdRevertChange);
 

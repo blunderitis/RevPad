@@ -24,6 +24,7 @@ struct ScanJob
 {
     std::filesystem::path root, engine, active;
     bool build = false, tests = false;
+    std::string testName;
     Review::Session session;
     std::atomic_bool stop{false};
     std::mutex mutex;
@@ -66,7 +67,7 @@ void run(GTask* task, gpointer, gpointer data, GCancellable*)
             std::lock_guard lock(job.mutex);
             job.status = utf8(progress);
         };
-        summary = utf8(job.build ? BuildProject(job.root, job.active, job.stop, report, status, job.tests) :
+        summary = utf8(job.build ? BuildProject(job.root, job.active, job.stop, report, status, job.tests, job.testName) :
             Scan(job.root, job.engine, job.stop, inGit, report, status, &job.session));
     }
     catch (const std::exception& error)
@@ -192,7 +193,8 @@ void jump(ReviewView& review, bool other)
 }
 }
 
-void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build, OpenReviewLocation open, bool tests, const Review::Session& session)
+void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build, OpenReviewLocation open, bool tests, const Review::Session& session,
+                    const std::string& testName)
 {
     build |= tests;
     const char* key = tests ? "project-tests" : build ? "project-build" : "code-review";
@@ -227,6 +229,7 @@ void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build,
     job->engine = engine ? engine : "";
     job->build = build;
     job->tests = tests;
+    job->testName = testName;
     job->session = session;
     if (activePath) job->active = activePath;
     g_free(activePath);
@@ -236,6 +239,7 @@ void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build,
     {
         auto* review = static_cast<ReviewView*>(g_object_get_data(G_OBJECT(existing), "review"));
         if (review->job->root == job->root && review->job->session.mode == session.mode &&
+            (!tests || (review->job->testName == job->testName && review->job->active == job->active)) &&
             review->job->session.ref == session.ref && review->job->session.checkpoint == session.checkpoint && review->timer)
         {
             gtk_window_present(GTK_WINDOW(existing));

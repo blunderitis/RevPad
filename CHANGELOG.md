@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8. Search for a type or function name on either side of the selected Git comparison.
+- Use F12, Alt+F12, and Shift+F12 for definitions, previews, and references in Rust and Go with the optional rust-analyzer and gopls language servers.
+- Run the Rust or Go test under the caret with Alt+Shift+F7. RevPad checks that the selected test ran and reports skipped or ambiguous tests.
 - Select a Git comparison from Review Tools, including staged changes, the previous commit, a branch point with main, a commit or ref, and a local checkpoint that survives commits.
 - Show color-coded words such as Modified, New, and Deleted in the workspace. Hover over a file for line counts and staging details.
 - Track review progress per workspace, mark files reviewed and advance, and hide reviewed files. Files that change again return to the review list.

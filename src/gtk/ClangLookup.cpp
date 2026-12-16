@@ -8,6 +8,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <unistd.h>
 
 namespace
@@ -39,7 +40,7 @@ json_object* field(json_object* value, const char* key)
 
 std::runtime_error failure(GError* error)
 {
-    std::runtime_error exception(error ? error->message : "clangd disconnected.");
+    std::runtime_error exception(error ? error->message : "Language server disconnected.");
     g_clear_error(&error);
     return exception;
 }
@@ -47,16 +48,28 @@ std::runtime_error failure(GError* error)
 class Server
 {
 public:
-    explicit Server(const std::string& directory)
+    const LanguageServer::Tool tool;
+    Server(const std::string& directory, LanguageServer::Tool selected) : tool(selected)
     {
         GError* error = nullptr;
         auto* launcher = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
             G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE));
         g_subprocess_launcher_set_cwd(launcher, directory.c_str());
-        process = g_subprocess_launcher_spawn(launcher, &error, "clangd", "--background-index", "--log=error", nullptr);
+        const auto* name = LanguageServer::executable(tool);
+        if (tool == LanguageServer::Tool::Clangd)
+            process = g_subprocess_launcher_spawn(launcher, &error, name, "--background-index", "--log=error", nullptr);
+        else
+            process = g_subprocess_launcher_spawn(launcher, &error, name, nullptr);
         g_object_unref(launcher);
         if (!process)
+        {
+            if (g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT))
+            {
+                g_clear_error(&error);
+                throw std::runtime_error(std::string("Install ") + name + " on PATH for symbol navigation.");
+            }
             throw failure(error);
+        }
         try
         {
             reader = std::thread([this] {
@@ -89,6 +102,18 @@ public:
         auto* uri = g_filename_to_uri(root.c_str(), nullptr, nullptr);
         Json params(object({{"processId", json_object_new_int(getpid())}, {"rootUri", json_object_new_string(uri)},
                             {"capabilities", object({})}}));
+        auto* folders = json_object_new_array();
+        json_object_array_add(folders, object({{"uri", json_object_new_string(uri)}, {"name", string("RevPad")}}));
+        json_object_object_add(params.get(), "workspaceFolders", folders);
+        if (tool == LanguageServer::Tool::RustAnalyzer)
+        {
+            json_object_object_add(field(params.get(), "capabilities"), "experimental",
+                                   object({{"serverStatusNotification", json_object_new_boolean(true)}}));
+            auto* options = object({{"cargo", object({{"buildScripts", object({{"enable", json_object_new_boolean(false)}})}})},
+                                    {"procMacro", object({{"enable", json_object_new_boolean(false)}})},
+                                    {"checkOnSave", json_object_new_boolean(false)}});
+            json_object_object_add(params.get(), "initializationOptions", options);
+        }
         g_free(uri);
         request("initialize", params.release());
         send("initialized", object({}));
@@ -106,7 +131,7 @@ public:
                 auto* item = object({{"uri", string(doc.uri)}, {"version", json_object_new_int(++version)}});
                 if (previous == buffers.end())
                 {
-                    json_object_object_add(item, "languageId", json_object_new_string(doc.uri.ends_with(".c") ? "c" : "cpp"));
+                    json_object_object_add(item, "languageId", json_object_new_string(LanguageServer::languageId(tool, doc.uri.ends_with(".c"))));
                     json_object_object_add(item, "text", string(doc.text));
                     send("textDocument/didOpen", object({{"textDocument", item}}));
                 }
@@ -135,12 +160,26 @@ public:
             {"position", object({{"line", json_object_new_int(line)}, {"character", json_object_new_int(column)}})}});
         if (kind == LookupKind::References)
             json_object_object_add(params, "context", object({{"includeDeclaration", json_object_new_boolean(true)}}));
-        auto reply = request(kind == LookupKind::References ? "textDocument/references" : "textDocument/definition", params);
+        const auto* method = kind == LookupKind::References ? "textDocument/references" : "textDocument/definition";
+        Json arguments(params);
+        auto reply = request(method, json_object_get(params));
         auto* result = field(reply.get(), "result");
+        if (tool == LanguageServer::Tool::RustAnalyzer && std::exchange(firstLookup, false) &&
+            (!result || (json_object_is_type(result, json_type_array) && !json_object_array_length(result))) &&
+            startup.wait(mutex, ready, closed))
+        {
+            reply = request(method, arguments.release());
+            result = field(reply.get(), "result");
+        }
         std::vector<SourceLocation> locations;
         auto add = [&](json_object* location) {
             auto* uri = field(location, "uri");
             auto* pos = field(field(location, "range"), "start");
+            if (!uri)
+            {
+                uri = field(location, "targetUri");
+                pos = field(field(location, "targetSelectionRange"), "start");
+            }
             auto* row = field(pos, "line");
             auto* col = field(pos, "character");
             if (!json_object_is_type(uri, json_type_string) || !g_str_has_prefix(json_object_get_string(uri), "file:") ||
@@ -167,7 +206,8 @@ private:
     std::map<int, Json> replies;
     std::map<std::string,std::string> buffers;
     int serial = 0, version = 0;
-    bool closed = false;
+    bool closed = false, firstLookup = true;
+    LanguageServer::Startup startup;
 
     void send(const char* method, json_object* params, int id = 0)
     {
@@ -189,14 +229,14 @@ private:
         send(method, params, id);
         std::unique_lock lock(mutex);
         if (!ready.wait_for(lock, ClangProtocol::requestTimeout, [&] { return closed || replies.contains(id); }))
-            throw std::runtime_error("clangd did not respond within 30 seconds.");
+            throw std::runtime_error(std::string(LanguageServer::executable(tool)) + " did not respond within 30 seconds.");
         if (!replies.contains(id))
-            throw std::runtime_error("clangd disconnected.");
+            throw std::runtime_error("Language server disconnected.");
         auto reply = std::move(replies.extract(id).mapped());
         if (auto* error = field(reply.get(), "error"))
         {
             auto* message = field(error, "message");
-            throw std::runtime_error(message ? json_object_get_string(message) : "clangd returned an error.");
+            throw std::runtime_error(message ? json_object_get_string(message) : "Language server returned an error.");
         }
         return reply;
     }
@@ -224,6 +264,13 @@ private:
             Json message(json_tokener_parse(body.c_str()));
             if (!message)
                 break;
+            if (auto* method = field(message.get(), "method"); json_object_is_type(method, json_type_string) &&
+                g_str_equal(json_object_get_string(method), "experimental/serverStatus"))
+            {
+                std::lock_guard lock(mutex);
+                startup.status(json_object_get_boolean(field(field(message.get(), "params"), "quiescent")));
+                ready.notify_all();
+            }
             if (auto* id = field(message.get(), "id"); json_object_is_type(id, json_type_int) && !field(message.get(), "method"))
             {
                 std::lock_guard lock(mutex);
@@ -303,10 +350,11 @@ struct ClangLookup::State
         gulong connection = 0;
         try
         {
-            bool fresh = !server || root != job.root;
+            const auto selected = LanguageServer::tool(job.buffers.front().uri);
+            bool fresh = !server || root != job.root || server->tool != selected;
             if (fresh)
             {
-                server = std::make_unique<Server>(job.root);
+                server = std::make_unique<Server>(job.root, selected);
                 root = job.root;
             }
             connection = g_cancellable_connect(cancel, G_CALLBACK(+[](GCancellable*, gpointer data) {
@@ -333,9 +381,19 @@ ClangLookup::~ClangLookup() = default;
 bool ClangLookup::lookup(GtkWindow* parent, const std::string& root, std::vector<SourceBuffer> buffers,
                          int line, int character, LookupKind kind, SourceLocation& destination)
 {
+    if (buffers.empty()) return false;
+    const auto selected = LanguageServer::tool(buffers.front().uri);
+    if (kind == LookupKind::CorrespondingFile && selected != LanguageServer::Tool::Clangd)
+    {
+        auto* message = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
+            "Corresponding File is available for C and C++ source and header files.");
+        gtk_dialog_run(GTK_DIALOG(message));
+        gtk_widget_destroy(message);
+        return false;
+    }
     auto* dialog = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CANCEL,
-        "%s", kind == LookupKind::CorrespondingFile ? "Finding the corresponding file with clangd…" :
-        kind == LookupKind::References ? "Finding references with clangd…" : "Finding definition with clangd…");
+        "Finding %s with %s…", kind == LookupKind::CorrespondingFile ? "the corresponding file" :
+        kind == LookupKind::References ? "references" : "the definition", LanguageServer::executable(selected));
     auto* cancel = g_cancellable_new();
     struct Request { std::shared_ptr<State> state; Job job; };
     auto request = std::make_shared<Request>(Request{state, {root, std::move(buffers), line, character, kind, {}, {}}});

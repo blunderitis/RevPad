@@ -1,9 +1,54 @@
 #pragma once
 #include "Session.h"
 #include "../EditorHistory.h"
+#include <regex>
 
 namespace Review
 {
+// Locate a test in the actual editor. BraceMatch respects the lexer's
+// distinction between code, strings and comments.
+inline std::string testAtCaret(Scintilla::ScintillaCall& editor, const fs::path& file)
+{
+    const bool rust = file.extension() == ".rs";
+    if (!rust && !file.filename().native().ends_with(fs::path("_test.go").native())) return {};
+    static const std::regex rustTest(R"((?:^|\])\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*\()");
+    static const std::regex attribute(R"(#\s*\[\s*(?:\w+::)*test\b)");
+    static const std::regex goTest(R"(^\s*func\s+(Test(?:[A-Z_0-9]\w*)?)\s*\()");
+    // Bound the regex work on generated sources and very long lines.
+    constexpr auto maxDeclarationBytes = 1024;
+    const auto caretLine = editor.LineFromPosition(editor.CurrentPos());
+    for (auto line = caretLine; line >= 0; --line)
+    {
+        if (editor.LineLength(line) > maxDeclarationBytes) continue;
+        const auto text = editor.GetLine(line);
+        if (text.find(rust ? "fn" : "func") == text.npos) continue;
+        std::smatch match;
+        if (!std::regex_search(text, match, rust ? rustTest : goTest)) continue;
+        const auto open = text.find('{', static_cast<size_t>(match.position(1)));
+        if (open == text.npos) return {};
+        const auto end = editor.BraceMatch(editor.PositionFromLine(line) + static_cast<Scintilla::Position>(open), 0);
+        if (end < 0 || editor.LineFromPosition(end) < caretLine) return {};
+        if (!rust)
+        {
+            // TestMain(m *testing.M) is the package harness, not a test.
+            if (match[1] == "TestMain" && text.find(".M") < open) return {};
+            return match[1].str();
+        }
+        if (std::regex_search(match.prefix().str() + match[0].str(), attribute)) return match[1].str();
+        for (auto previous = line; previous > 0;)
+        {
+            if (editor.LineLength(--previous) > maxDeclarationBytes) break;
+            auto tag = editor.GetLine(previous);
+            auto first = tag.find_first_not_of(" \t\r\n");
+            if (first == tag.npos || tag.compare(first, 2, "//") == 0) continue;
+            if (tag.compare(first, 2, "#[") != 0) break;
+            if (std::regex_search(tag, attribute)) return match[1].str();
+        }
+        return {};
+    }
+    return {};
+}
+
 inline bool revert(Scintilla::ScintillaCall& editor, const GitOverlay& overlay, int line)
 {
     if (editor.ReadOnly() || !overlay.baseline || !fitsGitOverlay(editor.Length(), editor.LineCount())) return false;

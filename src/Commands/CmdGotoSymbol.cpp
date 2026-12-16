@@ -16,6 +16,7 @@
 //
 #include "stdafx.h"
 #include "CmdGotoSymbol.h"
+#include "../ClangProtocol.h"
 #include "MainWindow.h"
 #include "UnicodeUtils.h"
 #include "LexStyles.h"
@@ -27,6 +28,12 @@
 
 extern void findReplaceFindFunction(void* mainWnd, const std::wstring& functionName);
 
+static bool supportsNavigation(const CDocument& doc)
+{
+    return !doc.m_path.empty() && (doc.GetLanguage() == "C/C++" ||
+        LanguageServer::tool(doc.m_path) != LanguageServer::Tool::Clangd);
+}
+
 CCmdGotoSymbol::CCmdGotoSymbol(void* obj)
     : ICommand(obj)
 {
@@ -34,7 +41,7 @@ CCmdGotoSymbol::CCmdGotoSymbol(void* obj)
 
 bool CCmdGotoSymbol::Execute()
 {
-    if (HasActiveDocument() && GetActiveDocument().GetLanguage() == "C/C++" && !GetActiveDocument().m_path.empty())
+    if (HasActiveDocument() && supportsNavigation(GetActiveDocument()))
         return Lookup(SymbolAction::Definition);
     if (HasActiveDocument())
     {
@@ -55,7 +62,7 @@ bool CCmdGotoSymbol::Execute()
 
 bool CCmdGotoSymbol::Lookup(SymbolAction action, sptr_t hoverPosition)
 {
-    if (!HasActiveDocument() || GetActiveDocument().GetLanguage() != "C/C++" || GetActiveDocument().m_path.empty())
+    if (!HasActiveDocument() || !supportsNavigation(GetActiveDocument()))
         return false;
     if (action == SymbolAction::Peek && hoverPosition < 0 && m_pMainWindow->DismissKeyboardDefinitionPreview())
         return true;
@@ -65,6 +72,8 @@ bool CCmdGotoSymbol::Lookup(SymbolAction action, sptr_t hoverPosition)
     std::error_code error;
     if (root.empty() || !std::filesystem::is_directory(root, error))
         root = std::filesystem::path(doc.m_path).parent_path().wstring();
+    const auto tool = LanguageServer::tool(doc.m_path);
+    root = LanguageServer::projectRoot(root, doc.m_path).wstring();
     m_origin = GetDocIdOfCurrentTab();
     m_hover = hoverPosition >= 0;
     m_position = m_hover ? hoverPosition : Scintilla().CurrentPos();
@@ -76,7 +85,9 @@ bool CCmdGotoSymbol::Lookup(SymbolAction action, sptr_t hoverPosition)
     {
         auto id = GetDocIDFromTabIndex(i);
         const auto& other = GetDocumentFromID(id);
-        if (id != m_origin && other.m_bIsDirty && other.GetLanguage() == "C/C++" && !other.m_path.empty())
+        if (id != m_origin && other.m_bIsDirty && supportsNavigation(other) &&
+            LanguageServer::tool(other.m_path) == tool &&
+            (tool == LanguageServer::Tool::Clangd || LanguageServer::contains(root, other.m_path)))
             documents.push_back({other.m_path, GetBufferText(id)});
     }
     m_started = GetTickCount64();
@@ -123,8 +134,7 @@ void CCmdGotoSymbol::ScintillaNotify(SCNotification* notification)
 HRESULT CCmdClangAction::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const PROPVARIANT*, PROPVARIANT* value)
 {
     if (key == UI_PKEY_Enabled)
-        return UIInitPropertyFromBoolean(key, HasActiveDocument() && GetActiveDocument().GetLanguage() == "C/C++" &&
-                                         !GetActiveDocument().m_path.empty(), value);
+        return UIInitPropertyFromBoolean(key, HasActiveDocument() && supportsNavigation(GetActiveDocument()), value);
     return E_NOTIMPL;
 }
 
@@ -219,7 +229,7 @@ void CCmdGotoSymbol::OnTimer(UINT id)
     {
         if (!relevant) return;
         if (m_hover) return;
-        MessageBoxW(GetHwnd(), CUnicodeUtils::StdGetUnicode(e.what()).c_str(), L"RevPad - clangd", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(GetHwnd(), CUnicodeUtils::StdGetUnicode(e.what()).c_str(), L"RevPad - Symbol Lookup", MB_OK | MB_ICONINFORMATION);
         if (m_action == SymbolAction::Definition) findReplaceFindFunction(m_pMainWindow, CUnicodeUtils::StdGetUnicode(GetCurrentWord(false)));
     }
 }
@@ -232,7 +242,7 @@ HRESULT CCmdGotoSymbol::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, cons
         {
             const auto& doc       = GetActiveDocument();
             const auto& funcRegex = CLexStyles::Instance().GetFunctionRegexForLang(doc.GetLanguage());
-            return UIInitPropertyFromBoolean(UI_PKEY_Enabled, !funcRegex.empty(), pPropVarNewValue);
+            return UIInitPropertyFromBoolean(UI_PKEY_Enabled, supportsNavigation(doc) || !funcRegex.empty(), pPropVarNewValue);
         }
         return UIInitPropertyFromBoolean(UI_PKEY_Enabled, false, pPropVarNewValue);
     }

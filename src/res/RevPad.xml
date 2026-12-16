@@ -953,12 +953,14 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
       <Command.LargeImages><Image>res/OpenRecentL.png</Image></Command.LargeImages>
     </Command>
     <Command Name="cmdToggleLineComment" LabelTitle="Toggle Line Comment" />
-    <Command Name="cmdClangReferences" LabelTitle="Find C/C++ References" />
-    <Command Name="cmdPeekDefinition" LabelTitle="Peek C/C++ Definition" />
+    <Command Name="cmdClangReferences" LabelTitle="Find References" />
+    <Command Name="cmdPeekDefinition" LabelTitle="Peek Definition" />
     <Command Name="cmdDependencyGroup" LabelTitle="Review" />
     <Command Name="cmdDependencies" LabelTitle="File Dependencies" TooltipDescription="Show incoming and outgoing C/C++ includes (F8)">
       <Command.LargeImages><Image>res/DependenciesL.png</Image></Command.LargeImages>
     </Command>
+    <Command Name="cmdSignatureChanges" Id="10040" LabelTitle="Signature Changes" />
+    <Command Name="cmdRunTestAtCaret" Id="10039" LabelTitle="Run Test at Caret" />
     <Command Name="cmdRunTests" Id="10030" LabelTitle="Run Tests" />
     <Command Name="cmdReviewTools" Id="10031" LabelTitle="Review Tools" />
     <Command Name="cmdSaveCheckpoint" Id="10032" LabelTitle="Save Review Checkpoint" />

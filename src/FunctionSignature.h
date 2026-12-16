@@ -90,7 +90,7 @@ inline bool ParseSignature(const std::string& sig, std::string& name, std::strin
 
 template<class Visit>
 Scintilla::Status ForEach(Scintilla::ScintillaCall& editor, const std::string& pattern,
-                          const std::vector<std::string>& trim, Visit visit)
+                          const std::vector<std::string>& trim, Visit visit, bool fullSignature = false)
 {
     Scintilla::TextToFindFull search{{0, editor.Length()}, pattern.c_str(), {}};
     const auto flags = Scintilla::FindOption::RegExp | Scintilla::FindOption::Cxx11RegEx;
@@ -108,7 +108,8 @@ Scintilla::Status ForEach(Scintilla::ScintillaCall& editor, const std::string& p
             Normalize(signature, trim);
             std::string name, label;
             if (ParseSignature(signature, name, label))
-                visit(start + static_cast<Scintilla::Position>(offset), std::move(name), std::move(label));
+                visit(start + static_cast<Scintilla::Position>(offset), std::move(name),
+                      fullSignature ? std::move(signature) : std::move(label));
         }
 
         if (end >= search.chrg.cpMax)

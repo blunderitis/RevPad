@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include <mutex>
 #include <condition_variable>
 #include <map>
@@ -63,10 +64,11 @@ winrt::hstring FileUri(const std::wstring& path)
     return winrt::hstring(uri);
 }
 
-fs::path Executable()
+fs::path Executable(LanguageServer::Tool tool)
 {
     auto bundled = fs::path(CPathUtils::GetModulePath()).parent_path() / L"clangd/bin/clangd.exe";
-    if (fs::is_regular_file(bundled)) return bundled;
+    if (tool == LanguageServer::Tool::Clangd && fs::is_regular_file(bundled)) return bundled;
+    const auto name = std::string(LanguageServer::executable(tool));
     // Search only explicit absolute PATH entries, never the open project's directory.
     std::wstring paths(GetEnvironmentVariableW(L"PATH", nullptr, 0), L'\0');
     paths.resize(GetEnvironmentVariableW(L"PATH", paths.data(), static_cast<DWORD>(paths.size())));
@@ -76,23 +78,27 @@ fs::path Executable()
     {
         if (entry.size() >= 2 && entry.front() == L'"' && entry.back() == L'"')
             entry = entry.substr(1, entry.size() - 2);
-        fs::path candidate = fs::path(entry) / L"clangd.exe";
+        fs::path candidate = fs::path(entry) / (name + ".exe");
         std::error_code error;
         if (candidate.is_absolute() && fs::is_regular_file(candidate, error)) return candidate;
     }
-    throw std::runtime_error("Install clangd on PATH or extract it under RevPad's clangd folder.");
+    if (tool == LanguageServer::Tool::Clangd)
+        throw std::runtime_error("Install clangd on PATH or extract it under RevPad's clangd folder.");
+    throw std::runtime_error("Install " + name + " on PATH for symbol navigation.");
 }
 }
 
 struct ClangNavigation::Server
 {
+    LanguageServer::Tool tool = LanguageServer::Tool::Clangd;
     std::wstring root;
     Handle process, input;
     std::thread reader;
     std::mutex mutex;
     std::condition_variable ready;
     std::map<int, std::wstring> replies;
-    bool closed = false;
+    bool closed = false, firstLookup = true;
+    LanguageServer::Startup startup;
     int serial = 0;
     std::map<std::wstring, std::string> buffers;
 
@@ -102,17 +108,18 @@ struct ClangNavigation::Server
         if (reader.joinable()) reader.join();
     }
 
-    void Start(const std::wstring& workspace)
+    void Start(const std::wstring& workspace, LanguageServer::Tool selected)
     {
         root = workspace;
-        auto exe = Executable();
+        tool = selected;
+        auto exe = Executable(tool);
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         Handle childInput, childOutput, output, errors;
         if (!CreatePipe(&childInput.value, &input.value, &sa, 0) ||
             !CreatePipe(&output.value, &childOutput.value, &sa, 0) ||
             !SetHandleInformation(input.value, HANDLE_FLAG_INHERIT, 0) ||
             !SetHandleInformation(output.value, HANDLE_FLAG_INHERIT, 0))
-            throw std::runtime_error("Could not create clangd pipes.");
+            throw std::runtime_error("Could not create language server pipes.");
         errors.value = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
         STARTUPINFOEXW si{};
         si.StartupInfo.cb = sizeof(si);
@@ -125,15 +132,16 @@ struct ClangNavigation::Server
         std::vector<char> storage(bytes);
         si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
         if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes))
-            throw std::runtime_error("Could not initialize clangd process attributes.");
+            throw std::runtime_error("Could not initialize language server process attributes.");
         HANDLE inherited[]{childInput.value, childOutput.value, errors.value};
         PROCESS_INFORMATION pi{};
-        std::wstring command = L"\"" + exe.wstring() + L"\" --background-index --log=error";
+        std::wstring command = L"\"" + exe.wstring() + L"\"";
+        if (tool == LanguageServer::Tool::Clangd) command += L" --background-index --log=error";
         bool started = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr) &&
             CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
                            nullptr, workspace.c_str(), &si.StartupInfo, &pi);
         DeleteProcThreadAttributeList(si.lpAttributeList);
-        if (!started) throw std::runtime_error("Could not launch clangd.");
+        if (!started) throw std::runtime_error(std::string("Could not launch ") + LanguageServer::executable(tool));
         process.value = pi.hProcess;
         CloseHandle(pi.hThread);
         reader = std::thread([this, pipe = output.value] { Read(pipe); });
@@ -164,6 +172,12 @@ struct ClangNavigation::Server
                 if (fread(body.data(), 1, *size, file) != *size) break;
                 auto wide = CUnicodeUtils::StdGetUnicode(body);
                 auto message = JsonObject::Parse(wide);
+                if (message.GetNamedString(L"method", L"") == L"experimental/serverStatus")
+                {
+                    std::lock_guard lock(mutex);
+                    startup.status(message.GetNamedObject(L"params").GetNamedBoolean(L"quiescent", false));
+                    ready.notify_all();
+                }
                 if (message.HasKey(L"id") && !message.HasKey(L"method"))
                 {
                     std::lock_guard lock(mutex);
@@ -191,7 +205,7 @@ struct ClangNavigation::Server
         auto frame = "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
         DWORD written{};
         if (!WriteFile(input.value, frame.data(), static_cast<DWORD>(frame.size()), &written, nullptr) || written != frame.size())
-            throw std::runtime_error("clangd disconnected.");
+            throw std::runtime_error(std::string(LanguageServer::executable(tool)) + " disconnected.");
     }
 
     IJsonValue Request(const wchar_t* method, JsonObject params)
@@ -200,7 +214,7 @@ struct ClangNavigation::Server
         Send(method, params, id);
         std::unique_lock lock(mutex);
         if (!ready.wait_for(lock, ClangProtocol::requestTimeout, [&] { return closed || replies.contains(id); }) || !replies.contains(id))
-            throw std::runtime_error("clangd did not respond.");
+            throw std::runtime_error(std::string(LanguageServer::executable(tool)) + " did not respond.");
         auto message = JsonObject::Parse(replies.extract(id).mapped());
         if (message.HasKey(L"error"))
             throw std::runtime_error(winrt::to_string(message.GetNamedObject(L"error").GetNamedString(L"message")));
@@ -219,12 +233,26 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
     OnOutOfScope(winrt::uninit_apartment());
     try
     {
-        if (!m_server || m_server->root != workspace)
+        const auto tool = LanguageServer::tool(documents.front().path);
+        if (!m_server || m_server->root != workspace || m_server->tool != tool)
         {
             m_server = std::make_unique<Server>();
-            m_server->Start(workspace);
-            m_server->Request(L"initialize", Object({{L"processId", JsonValue::CreateNumberValue(GetCurrentProcessId())},
-                {L"rootUri", JsonValue::CreateStringValue(FileUri(workspace))}, {L"capabilities", JsonObject()}}));
+            m_server->Start(workspace, tool);
+            auto rootUri = JsonValue::CreateStringValue(FileUri(workspace));
+            JsonArray folders;
+            folders.Append(Object({{L"uri", rootUri}, {L"name", JsonValue::CreateStringValue(L"RevPad")}}));
+            auto initialization = Object({{L"processId", JsonValue::CreateNumberValue(GetCurrentProcessId())},
+                {L"rootUri", rootUri}, {L"capabilities", JsonObject()}, {L"workspaceFolders", folders}});
+            if (tool == LanguageServer::Tool::RustAnalyzer)
+            {
+                initialization.GetNamedObject(L"capabilities").Insert(L"experimental",
+                    Object({{L"serverStatusNotification", JsonValue::CreateBooleanValue(true)}}));
+                auto disabled = Object({{L"enable", JsonValue::CreateBooleanValue(false)}});
+                initialization.Insert(L"initializationOptions", Object({
+                    {L"cargo", Object({{L"buildScripts", disabled}})}, {L"procMacro", disabled},
+                    {L"checkOnSave", JsonValue::CreateBooleanValue(false)}}));
+            }
+            m_server->Request(L"initialize", initialization);
             m_server->Send(L"initialized", JsonObject());
         }
         auto& server = *m_server;
@@ -239,7 +267,8 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
                 auto text = JsonValue::CreateStringValue(winrt::to_hstring(doc.text));
                 if (previous == server.buffers.end())
                 {
-                    document.Insert(L"languageId", JsonValue::CreateStringValue(fs::path(doc.path).extension() == L".c" ? L"c" : L"cpp"));
+                    document.Insert(L"languageId", JsonValue::CreateStringValue(winrt::to_hstring(
+                        std::string_view(LanguageServer::languageId(tool, fs::path(doc.path).extension() == L".c")))));
                     document.Insert(L"text", text);
                     server.Send(L"textDocument/didOpen", Object({{L"textDocument", document}}));
                 }
@@ -259,15 +288,21 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
         auto params = Object({{L"textDocument", Object({{L"uri", JsonValue::CreateStringValue(FileUri(documents.front().path))}})},
             {L"position", Object({{L"line", JsonValue::CreateNumberValue(line)}, {L"character", JsonValue::CreateNumberValue(column)}})}});
         if (references) params.Insert(L"context", Object({{L"includeDeclaration", JsonValue::CreateBooleanValue(true)}}));
-        auto result = server.Request(references ? L"textDocument/references" : L"textDocument/definition", params);
+        const auto* method = references ? L"textDocument/references" : L"textDocument/definition";
+        auto result = server.Request(method, params);
+        if (tool == LanguageServer::Tool::RustAnalyzer && std::exchange(server.firstLookup, false) &&
+            (result.ValueType() == JsonValueType::Null || (result.ValueType() == JsonValueType::Array && !result.GetArray().Size())) &&
+            server.startup.wait(server.mutex, server.ready, server.closed))
+            result = server.Request(method, params);
         std::vector<ClangLocation> locations;
         auto add = [&](JsonObject location) {
-            Uri uri(location.GetNamedString(L"uri"));
+            const bool link = location.HasKey(L"targetUri");
+            Uri uri(location.GetNamedString(link ? L"targetUri" : L"uri"));
             if (uri.SchemeName() != L"file") return;
             std::wstring path(Uri::UnescapeComponent(uri.Path()));
             if (!uri.Host().empty()) path = L"//" + std::wstring(uri.Host()) + path;
             else if (path.size() > 2 && path[0] == L'/' && path[2] == L':') path.erase(0, 1);
-            auto pos = location.GetNamedObject(L"range").GetNamedObject(L"start");
+            auto pos = location.GetNamedObject(link ? L"targetSelectionRange" : L"range").GetNamedObject(L"start");
             const auto row = ClangProtocol::integer(pos.GetNamedNumber(L"line"));
             const auto col = ClangProtocol::integer(pos.GetNamedNumber(L"character"));
             if (row && col) locations.push_back({fs::path(path).make_preferred().wstring(), *row, *col});

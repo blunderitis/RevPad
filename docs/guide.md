@@ -4,7 +4,7 @@
 
 **Review changes.** Git markers in the workspace and tabs show which files changed. The editor highlights changes against HEAD by default, including unsaved edits. Use F9 and F10 to move between changes within the file without wrapping. Shift+F9 opens the next file in the workspace’s Git Changes list and Shift+F10 opens the previous one. Both wrap around and skip deleted files. Click a deletion marker to read the removed lines. Press F8 on a C/C++ file to explore incoming and outgoing include chains. Click a workspace path in the diagram to open it. [Watch the demo of Git change review, C++ definition lookup, and file dependencies](../RevPad-review.gif).
 
-**Review another round of edits.** Open a Git workspace and press **Ctrl+F8** or click the comparison and progress count above the file list. Choose the working tree against HEAD, the index against HEAD, the working tree against HEAD~1, the common ancestor with main, a specific commit or ref, or your last local checkpoint. The file list, navigation, gutter, Changed Functions, and changed-line findings use that comparison. Previous commit, branch point, and specific ref resolve when you select them. Choose again to refresh the base. In staged mode the gutter maps staged lines into the open document, and analysis still runs on saved files.
+**Review another round of edits.** Open a Git workspace and press **Ctrl+F8** or click the comparison and progress count above the file list. Choose the working tree against HEAD, the index against HEAD, the working tree against HEAD~1, the common ancestor with main, a specific commit or ref, or your last local checkpoint. The file list, navigation, gutter, Changed Functions, Signature Changes, and changed-line findings use that comparison. Previous commit, branch point, and specific ref resolve when you select them. Choose again to refresh the base. In staged mode the gutter maps staged lines into the open document, and analysis still runs on saved files.
 
 For example, after a first review, save your edits and press **Ctrl+Shift+F8**. RevPad replaces the workspace’s previous checkpoint and immediately compares against the new one. Make another edit or let a coding agent commit a patch. **Git Changes** now lists the differences since that checkpoint. After reopening the workspace, choose **Last checkpoint** to continue. RevPad records the base commit and local copies of saved changes, including untracked files that Git doesn’t ignore. It leaves the working files and index alone. The base commit must remain available locally. Changed symlinks, submodules, and individual files over 256 MiB cannot be checkpointed.
 
@@ -15,10 +15,16 @@ For example, after a first review, save your edits and press **Ctrl+Shift+F8**. 
 | Ctrl+F9 | Mark the current saved file reviewed and advance to the next unreviewed file. Use it again on a reviewed file to reopen it. |
 | Ctrl+Shift+F9 | Hide or show reviewed files |
 | Ctrl+F7 | Search changed functions by name or path and jump to a definition |
+| Alt+Shift+F8 | Compare function signatures before and after the change |
 | Ctrl+Shift+F7 | Revert the change at the caret in the editor. Undo with Ctrl+Z. |
 | Ctrl+F10 | Add or edit a local line note. Submit an empty note to remove it. |
 | Ctrl+Shift+F10 | Copy the workspace’s notes with relative paths and line numbers as Markdown |
 | Shift+F7 | Run project tests and open Test Output |
+| Alt+Shift+F7 | Run the Rust or Go test under the caret |
+
+**Check a change against its callers.** Suppose a patch changes the type of a retry limit. Press **Alt+Shift+F8**, filter by the original type or function name, and read the declarations side by side. Open the new declaration, put the caret on its name, and press **Shift+F12** to see how callers pass that value. Inspect a boundary case and leave a line note with **Ctrl+F10**. Save a checkpoint before sending feedback. On the next pass, compare the response against that checkpoint.
+
+Signature Changes reads saved C/C++, Rust, and Go files. Staged mode compares HEAD with the index, even when the editor has newer edits. Jumping opens the working file, where line numbers may have moved. Removed functions remain visible for comparison. RevPad pairs matching names within a file and lists ambiguous overloads separately as removals and additions. It uses the editor’s function patterns, so unusual formatting, macros, and complex declarations can be missed. A signature match alone cannot establish compatibility.
 
 The workspace shows a colored word beside each changed file. **New** means Git has yet to track the file. **Added** means the file has been added to Git. **Modified**, **Deleted**, **Renamed**, and **Conflict** describe changes to tracked files. Hover over a file for its path, staging details, and available line counts.
 
@@ -32,7 +38,15 @@ Hover over the Git gutter beside a saved line for its author, date, commit, and 
 
 **Run project tests.** Press **Shift+F7** in a CMake, Make, Cargo, or Go project. RevPad builds CMake targets before running CTest with failure output, or runs `make test`, `cargo test`, or `go test ./...` as appropriate. Use **Stop tests** to cancel. Double-click a reported file and line to jump to the failure. Run build and test commands only in projects you trust.
 
-**Navigate C and C++.** F12 opens a symbol's definition. Shift+F12 finds references across the workspace, including edits in open files. Use Alt+F12 or hold Ctrl while hovering over a C/C++ identifier to preview its definition in place. For accurate results, give clangd the project's compilation database (`compile_commands.json`) and SDK headers.
+**Run one test.** Save the file, put the caret in a Rust `#[test]` function or a Go `Test…` function in a `_test.go` file, and press **Alt+Shift+F7**. In Rust, RevPad asks Cargo for the module-qualified test name and runs it with `--exact`. If several tests share that name, it stops so you can choose how to proceed. In Go, it runs the named test and its subtests in the current package with caching disabled. A skipped or excluded test does not count as a pass. Use **Shift+F7** for the full suite.
+
+**Follow definitions and references.** **F12** opens a definition, **Alt+F12** previews it, and **Shift+F12** lists references. With a saved source file open, RevPad selects the language server and includes edits from open files. Install the optional server on the PATH visible to RevPad. Signature comparison and running tests work without it.
+
+| Language | Server | Project setup |
+| --- | --- | --- |
+| C/C++ | [clangd](https://clangd.llvm.org/) | Provide `compile_commands.json` and SDK headers. Ctrl+hover also previews a definition. |
+| Rust | [rust-analyzer](https://rust-analyzer.github.io/book/installation.html) | Open a Cargo project. The first lookup can take a moment while Cargo metadata loads. RevPad disables build scripts and procedural macros during navigation, so generated code may be missing. |
+| Go | [gopls](https://go.dev/gopls/) | Open a module with `go.mod` or a workspace with `go.work`. |
 
 **Recover unsaved edits.** RevPad snapshots edited tabs every five seconds, including untitled tabs and files you have opened. On restart, you can continue editing where you left off. If the original file changed on disk or disappeared, your edits open in a separate recovered tab. Saving or explicitly discarding a draft clears its recovery copy. Installed copies normally keep drafts in `%APPDATA%\RevPad\drafts`. Portable copies keep them beside the executable in `drafts`.
 
@@ -58,7 +72,7 @@ Every command on the GTK ribbon has a keyboard shortcut that also works with the
 
 Open Recent lists folders first, then files, with pinned entries at the top of each group. At startup RevPad reopens the last workspace folder if it still exists. A folder supplied at launch takes precedence. Press Ctrl+R for **Open Recent** or Ctrl+Shift+O for **Open Folder** (use Command on macOS), or pass a folder on the command line. To open a file at a specific line, run `revpad --line 42 file.cpp` or `revpad /line:42 "/path:file.cpp"`. Pass `--multiple` or `/multiple` to open a separate RevPad instance. Use `--newifmissing` or `/newifmissing` to open a missing path as an unsaved document. For tools that launch an external editor, `revpad --wait FILE` (or `/wait`) returns after the requested tabs close. Alt+Shift+N toggles line numbers. Ctrl+Shift+D toggles the workspace pane (Command+Shift+D on macOS). Opening a folder selects **Git Changes** if that folder has staged or unstaged tracked changes, and **All Files** otherwise. Its **Git Changes** view groups staged, unstaged, and untracked files by their full workspace-relative folder. On Linux and macOS, choose **All Files** at the top to browse the complete tree. On Windows, **Other > File Tree > Git Changes Only** switches between the full tree and a list of changed files with workspace-relative paths. Ctrl+F searches the current document, Ctrl+H replaces text, and Ctrl+Shift+F searches saved workspace files with ripgrep. Enable **Regex** in the document search bar to match patterns and use capture groups such as `\1` in replacements.
 
-The editor reads RevPad's syntax definitions, follows EditorConfig indentation settings, and preserves UTF-8, UTF-16, and UTF-32 byte-order marks. The gutter shows edits against Git HEAD, including unsaved changes. F9 and F10 navigate changes. F12 goes to a C/C++ definition, Alt+F12 previews a definition, and Shift+F12 lists references. Alt+Left and Alt+Right revisit navigation locations. **Main > Functions** lists signatures from the current buffer using RevPad’s language definitions, including unsaved edits. F4 switches between a source file and its header. F8 shows the current file’s include relationships. **Main > Code Review** checks saved C/C++, Rust, and Go code.
+The editor reads RevPad's syntax definitions, follows EditorConfig indentation settings, and preserves UTF-8, UTF-16, and UTF-32 byte-order marks. The gutter shows edits against Git HEAD, including unsaved changes. F9 and F10 navigate changes. F12 goes to a C/C++, Rust, or Go definition, Alt+F12 previews a definition, and Shift+F12 lists references. Alt+Left and Alt+Right revisit navigation locations. **Main > Functions** lists signatures from the current buffer using RevPad’s language definitions, including unsaved edits. F4 switches between a source file and its header. F8 shows the current file’s include relationships. **Main > Code Review** checks saved C/C++, Rust, and Go code.
 
 **Other > Document Format** changes the current document’s encoding and line endings. Saving honors EditorConfig trailing whitespace and final newline settings. Ctrl+P prints the current document or exports a PDF through the GTK print dialog.
 
@@ -68,7 +82,7 @@ Ctrl+Shift+T reopens a closed tab. **Other > Load Last Session** restores the fi
 
 Modified documents are snapshotted every five seconds under `$XDG_DATA_HOME/revpad/drafts` (normally `~/.local/share/revpad/drafts`). Choose **Keep Draft** on close to resume next time. Recovery opens a separate copy if the original changed on disk.
 
-Install Clang, CMake, Ninja, Python 3, pkg-config, GLib’s `glib-compile-resources` tool, and the development packages for GTK 3, json-c, Hunspell 1.7, and TinyXML-2. The first Linux build downloads and builds the pinned Cppcheck engine. Incremental builds reuse it. Git, ripgrep, and clangd are used by their respective features at runtime. Build from the repository root:
+Install Clang, CMake, Ninja, Python 3, pkg-config, GLib’s `glib-compile-resources` tool, and the development packages for GTK 3, json-c, Hunspell 1.7, and TinyXML-2. The first Linux build downloads and builds the pinned Cppcheck engine. Incremental builds reuse it. Git, ripgrep, and the optional language servers above are used by their respective features at runtime. Build from the repository root:
 
 ```sh
 git submodule update --init ext/lexilla ext/compact_enc_det ext/tinyexpr
@@ -77,7 +91,7 @@ cmake --build build/linux
 ./build/linux/revpad path/to/file
 ```
 
-To run the Linux regression suite, install Git and ripgrep, then build with tests enabled. The suite also exercises source/header navigation when clangd is on the path. On a headless machine, run CTest under Xvfb.
+To run the Linux regression suite, install Git and ripgrep, then build with tests enabled. The suite also exercises source/header navigation with clangd and cross-file Rust and Go lookups when the corresponding toolchains and language servers are available. On a headless machine, run CTest under Xvfb.
 
 ```sh
 cmake -S . -B build/linux -DREVPAD_BUILD_TESTS=ON

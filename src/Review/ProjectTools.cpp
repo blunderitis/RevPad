@@ -2,6 +2,7 @@
 #include "ScannerPlatform.h"
 #include <algorithm>
 #include <charconv>
+#include <cctype>
 #include <fstream>
 #include <string_view>
 
@@ -74,7 +75,8 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
 }
 
 unsigned long execute(const Command& command, const fs::path& cwd, const fs::path& log,
-                      const std::atomic_bool& stop, const Report& output, std::wstring& last)
+                      const std::atomic_bool& stop, const Report& output, std::wstring& last,
+                      const OutputLine& inspect = {})
 {
     auto exe = ReviewPlatform::findTool(command.tool);
     if (exe.empty()) throw std::runtime_error(command.tool + " is required but was not found on PATH");
@@ -98,6 +100,7 @@ unsigned long execute(const Command& command, const fs::path& cwd, const fs::pat
                 break;
             }
         }
+        if (inspect) inspect(line);
         auto spot = location(line, base, cwd, command.tool == "cargo");
         auto detail = Wide(line);
         if (!detail.empty()) last = detail;
@@ -159,7 +162,7 @@ fs::path ProjectFolderForFile(const fs::path& active)
 }
 
 std::wstring BuildProject(const fs::path& workspace, const fs::path& active, const std::atomic_bool& stop,
-                          const Report& output, const Status& status, bool tests)
+                          const Report& output, const Status& status, bool tests, const std::string& testName)
 {
     auto root = fs::absolute(workspace).lexically_normal();
     if (!root.has_filename() && root.has_relative_path()) root = root.parent_path();
@@ -178,7 +181,41 @@ std::wstring BuildProject(const fs::path& workspace, const fs::path& active, con
         commands = buildCommands(dir, file, tests);
         if (!commands.empty() || dir == root || dir == dir.parent_path()) break;
     }
-    if (tests)
+    if (!testName.empty())
+    {
+        if (!tests || commands.empty() || (commands.back().tool != "go" && commands.back().tool != "cargo") ||
+            !std::all_of(testName.begin(), testName.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_'; }))
+            return L"Choose a test inside a Cargo project or Go module.";
+        auto& command = commands.back();
+        if (command.tool == "go")
+        {
+            dir = active.parent_path();
+            command.args = {"test", "-count=1", "-v", "-run", "^" + testName + "$", "."};
+        }
+        else
+        {
+            // Cargo's positional filter matches substrings. Ask libtest for
+            // the module-qualified name before executing anything with --exact.
+            auto list = command;
+            list.args.insert(list.args.end(), {testName, "--", "--list"});
+            std::vector<std::string> candidates;
+            status(L"Finding test " + Wide(testName));
+            TempDirectory discovery;
+            std::wstring last;
+            auto code = execute(list, dir, discovery.path / "tests", stop, output, last, [&](const std::string& row) {
+                constexpr std::string_view suffix = ": test";
+                if (!row.ends_with(suffix)) return;
+                const auto name = row.substr(0, row.size() - suffix.size());
+                if (name == testName || name.ends_with("::" + testName)) candidates.push_back(name);
+            });
+            if (stop) return L"Tests stopped.";
+            if (code) return L"Could not list Cargo tests. Check the output above.";
+            if (candidates.empty()) return L"Cargo did not discover this test.";
+            if (candidates.size() != 1) return L"Several tests have this name. Select a unique test or run the project tests.";
+            command.args.insert(command.args.end(), {pathFromUtf8(candidates.front()), "--", "--exact"});
+        }
+    }
+    else if (tests)
     {
         if (commands.empty()) return L"No test project found. Open a CMake, Make, Cargo or Go project.";
         if (commands.back().tool == "cmake")
@@ -239,7 +276,14 @@ std::wstring BuildProject(const fs::path& workspace, const fs::path& active, con
         status(description);
         output({L"Command", description, {}, {}});
         std::wstring last;
-        auto code = execute(cmd, dir, tmp.path / "output", stop, output, last);
+        bool ran = false;
+        auto code = execute(cmd, dir, tmp.path / "output", stop, output, last, [&](const std::string& row) {
+            if (testName.empty()) return;
+            if (cmd.tool == "go") ran |= row.starts_with("--- PASS: " + testName + " (");
+            else ran |= row.starts_with("test result: ok. 1 passed");
+        });
+        if (stop) return tests ? L"Tests stopped." : L"Build stopped.";
+        if (!code && !testName.empty() && !ran) return L"The selected test did not run. Check for skipped or excluded tests.";
         if (code) return std::wstring(tests ? L"Tests failed (exit " : L"Build failed (exit ") + std::to_wstring(code) + L")";
     }
     return tests ? L"Tests passed" : L"Build succeeded";

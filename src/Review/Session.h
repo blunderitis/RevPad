@@ -26,6 +26,11 @@ struct Change
     std::string label(char status) const;
     std::string details(char status, bool staged, bool unstaged) const;
 };
+struct SignatureSource
+{
+    fs::path file;
+    std::string before, after;
+};
 using Changes = std::map<fs::path, Change>;
 using Ranges = std::map<fs::path, std::vector<std::pair<int, int>>>;
 using Notes = std::map<std::pair<fs::path, int>, std::string>;
@@ -47,6 +52,7 @@ struct Session
     std::string label() const;
     void select(Mode comparison, const std::string& revision = {});
     void saveCheckpoint(const std::atomic_bool& stop);
+    std::vector<SignatureSource> signatureSources(const std::atomic_bool& stop) const;
     Ranges ranges(const std::atomic_bool& stop) const;
     Changes changes(const std::atomic_bool& stop, bool progress = true) const;
     // Return the base and optional staged blob. A missing file on either

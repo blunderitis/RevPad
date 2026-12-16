@@ -200,6 +200,8 @@ std::string actionName(const std::string& name)
         {"cmdSpellCheckAll", "spell-comments"},
         {"cmdNothing", "nothing"},
         {"cmdRunTests", "run-tests"},
+        {"cmdSignatureChanges", "signature-changes"},
+        {"cmdRunTestAtCaret", "run-test-at-caret"},
         {"cmdReviewTools", "review-tools"},
         {"cmdSaveCheckpoint", "save-checkpoint"},
         {"cmdMarkReviewed", "mark-reviewed"},
