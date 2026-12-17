@@ -203,6 +203,8 @@ if(APPLE)
     enable_language(OBJCXX)
     target_sources(revpad_app PRIVATE src/gtk/MacClipboard.mm)
     find_program(ICONUTIL iconutil REQUIRED)
+    find_program(SIPS sips REQUIRED)
+    set(icon_source "${CMAKE_CURRENT_SOURCE_DIR}/src/res/RevPad.png")
     set(mac_icon ${CMAKE_CURRENT_BINARY_DIR}/RevPad.icns)
     set(iconset ${CMAKE_CURRENT_BINARY_DIR}/RevPad.iconset)
     add_custom_command(OUTPUT ${mac_icon}
@@ -214,8 +216,12 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} -E copy ${icon_dir}/128.png ${iconset}/icon_128x128.png
         COMMAND ${CMAKE_COMMAND} -E copy ${icon_dir}/256.png ${iconset}/icon_128x128@2x.png
         COMMAND ${CMAKE_COMMAND} -E copy ${icon_dir}/256.png ${iconset}/icon_256x256.png
+        # Retina sizes come directly from the transparent, full resolution artwork.
+        COMMAND ${SIPS} -z 512 512 ${icon_source} --out ${iconset}/icon_512x512.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${iconset}/icon_512x512.png ${iconset}/icon_256x256@2x.png
+        COMMAND ${SIPS} -z 1024 1024 ${icon_source} --out ${iconset}/icon_512x512@2x.png
         COMMAND ${ICONUTIL} -c icns -o ${mac_icon} ${iconset}
-        DEPENDS ${icon_outputs}
+        DEPENDS ${icon_outputs} ${icon_source}
         VERBATIM)
     set_source_files_properties(${mac_icon} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(revpad MACOSX_BUNDLE src/gtk/Main.cpp ${mac_icon})

@@ -2,17 +2,22 @@
 
 ## Unreleased
 
-- On Windows, use the Ribbon checkbox beside the document tabs to hide or restore the ribbon. RevPad remembers your choice across launches.
-- Fixed the Close button on the Windows setup completion screen and the missing RevPad icon in the Start menu.
-- Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8, including declarations split across lines. Search for a type or function name on either side of the selected Git comparison.
-- Use F12, Alt+F12, and Shift+F12 for definitions, previews, and references in Rust and Go with the optional rust-analyzer and gopls language servers.
-- Run the Rust or Go test under the caret with Alt+Shift+F7. RevPad checks that the selected test ran and reports skipped or ambiguous tests.
+## v2.0
+
 - Select a Git comparison from Review Tools, including staged changes, the previous commit, a branch point with main, a commit or ref, and a local checkpoint that survives commits.
-- Show color-coded words such as Modified, New, and Deleted in the workspace. Hover over a file for line counts and staging details.
 - Track review progress per workspace, mark files reviewed and advance, and hide reviewed files. Files that change again return to the review list.
+- Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8, including declarations split across lines. Search for a type or function name on either side of the selected Git comparison.
 - Search changed functions across the workspace, hover over the Git gutter for line history, and revert a change with one undoable edit.
 - Add local line notes and copy a Markdown review with file and line references.
+- Show color-coded words such as Modified, New, and Deleted in the workspace. Hover over a file for line counts and staging details.
+- Use F12, Alt+F12, and Shift+F12 for definitions, previews, and references in Rust and Go with the optional rust-analyzer and gopls language servers.
+- Run the Rust or Go test under the caret with Alt+Shift+F7. RevPad checks that the selected test ran and reports skipped or ambiguous tests.
 - Run CTest, Make, Cargo, and Go project tests with Shift+F7, stop a running test command, and jump to reported failures.
+- On Windows, use the Ribbon checkbox beside the document tabs to hide or restore the ribbon. RevPad remembers your choice across launches.
+- Fixed the Close button on the Windows setup completion screen and the missing RevPad icon in the Start menu.
+- Use the transparent Git graph and red check mark for the RevPad app, installer, file associations and review windows.
+
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.0 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v2.0/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v2.0/tools/BuildLinuxReviewEngine.sh).
 
 ## v1.9
 

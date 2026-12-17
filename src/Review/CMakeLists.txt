@@ -10,6 +10,7 @@ target_include_directories(ReviewScanner PUBLIC . PRIVATE "${CPPCHECK_SOURCE}/ex
 target_link_libraries(ReviewScanner PUBLIC ole32 bcrypt)
 
 add_executable(RevPadReview WIN32 ReviewWindow.cpp Review.rc)
+target_include_directories(RevPadReview PRIVATE ../res)
 target_link_libraries(RevPadReview PRIVATE ReviewScanner comctl32 shell32 uxtheme)
 
 add_executable(ReviewRegression EXCLUDE_FROM_ALL ../../tools/fixtures/ReviewRegression.cpp)

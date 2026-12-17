@@ -179,6 +179,15 @@ INT_PTR CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtrW(h, DWLP_USER, lp);
         s->dlg  = h;
         s->list = GetDlgItem(h, IDC_LIST);
+        const auto instance = GetModuleHandleW(nullptr);
+        const auto dpi = GetDpiForWindow(h);
+        auto setIcon = [&](WPARAM size, int metric) {
+            const int pixels = GetSystemMetricsForDpi(metric, dpi);
+            auto icon = LoadImageW(instance, MAKEINTRESOURCEW(IDI_REVIEW), IMAGE_ICON, pixels, pixels, LR_SHARED);
+            if (icon) SendMessageW(h, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
+        };
+        setIcon(ICON_BIG, SM_CXICON);
+        setIcon(ICON_SMALL, SM_CXSMICON);
         HIGHCONTRASTW hc{sizeof(hc)};
         SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0);
         s->high = (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;

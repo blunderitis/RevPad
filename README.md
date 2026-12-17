@@ -13,7 +13,7 @@ RevPad is a lightweight editor for reviewing C, C++, Rust, and Go changes in a l
 - **Check the code you touched.** Code Review checks C/C++ with Cppcheck, Rust with Cargo Clippy, and Go with `go vet`. Start with findings on changed lines, or show the whole workspace.
 - **Build and fix.** Press F7 to build the active project or Shift+F7 to run its tests. In Rust and Go, Alt+Shift+F7 runs the test under the caret. Double-click a diagnostic to open the source line.
 
-The review tools, Rust and Go navigation, and test shortcuts described here are in the development build. See the [changelog](CHANGELOG.md) for what’s in the latest release.
+See the [review guide](https://mandala-dev.github.io/revpad/docs/) for a walkthrough and the [v2.0 changelog](CHANGELOG.md#v20) for the full list of changes.
 
 ![RevPad stepping through a Git diff, previewing a C++ definition, and exploring header dependencies](RevPad-review.gif)
 

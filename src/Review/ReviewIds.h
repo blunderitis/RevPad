@@ -1,4 +1,5 @@
 #define IDD_REVIEW 101
+#define IDI_REVIEW 102
 #define IDC_ALL 1001
 #define IDC_OPEN 1002
 #define IDC_OTHER 1003
