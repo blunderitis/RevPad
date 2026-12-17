@@ -811,6 +811,14 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             HandleCreate(hwnd);
             break;
         case WM_COMMAND:
+            if (m_ribbonToggle && reinterpret_cast<HWND>(lParam) == m_ribbonToggle && HIWORD(wParam) == BN_CLICKED)
+            {
+                const bool visible = Button_GetCheck(m_ribbonToggle) != BST_CHECKED;
+                if (SetRibbonVisible(visible))
+                    CIniSettings::Instance().SetInt64(L"View", L"ShowRibbon", visible);
+                SetFocus(m_editor);
+                return 0;
+            }
             return DoCommand(wParam, lParam);
         case WM_SIZE:
             ResizeChildWindows();
@@ -2188,7 +2196,9 @@ bool CMainWindow::Initialize()
         0, 0, 0, 0, *this, reinterpret_cast<HMENU>(static_cast<INT_PTR>(cmdReviewTools)), hResource, nullptr);
     m_markReviewedButton = CreateWindowExW(0, WC_BUTTONW, L"\u2713", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
         0, 0, 0, 0, *this, reinterpret_cast<HMENU>(static_cast<INT_PTR>(cmdMarkReviewed)), hResource, nullptr);
-    for (auto button : {m_reviewButton, m_markReviewedButton})
+    m_ribbonToggle = CreateWindowExW(0, WC_BUTTONW, L"Ribbon", WS_CHILD | WS_TABSTOP | BS_CHECKBOX,
+        0, 0, 0, 0, *this, nullptr, hResource, nullptr);
+    for (auto button : {m_reviewButton, m_markReviewedButton, m_ribbonToggle})
         SendMessage(button, WM_SETFONT, SendMessage(m_fileTree, WM_GETFONT, 0, 0), 0);
     m_workspaceHeaders = CreateWindowExW(0, WC_TREEVIEWW, L"Workspaces",
         WS_CHILD | WS_TABSTOP | TVS_FULLROWSELECT | TVS_NOHSCROLL | TVS_INFOTIP | TVS_SHOWSELALWAYS,
@@ -2277,6 +2287,9 @@ bool CMainWindow::Initialize()
     if (!CreateRibbon())
         return false;
 
+    if (!SetRibbonVisible(CIniSettings::Instance().GetInt64(L"View", L"ShowRibbon", 1) != 0))
+        Button_SetCheck(m_ribbonToggle, BST_CHECKED);
+
     // Tell UAC that lower integrity processes are allowed to send WM_COPYDATA messages to this process (or window)
     HMODULE hDll = GetModuleHandle(TEXT("user32.dll"));
     if (hDll)
@@ -2320,6 +2333,19 @@ bool CMainWindow::Initialize()
     CKeyboardShortcutHandler::Instance().UpdateTooltips();
     g_pFramework->FlushPendingInvalidations();
     AddClipboardFormatListener(*this);
+    return true;
+}
+
+bool CMainWindow::SetRibbonVisible(bool visible)
+{
+    IPropertyStorePtr store;
+    PROPVARIANT value{};
+    if (!m_pRibbon || FAILED(m_pRibbon->QueryInterface(&store)) ||
+        FAILED(UIInitPropertyFromBoolean(UI_PKEY_Viewable, visible, &value)) ||
+        FAILED(store->SetValue(UI_PKEY_Viewable, value)) || FAILED(store->Commit()))
+        return false;
+
+    Button_SetCheck(m_ribbonToggle, visible ? BST_CHECKED : BST_UNCHECKED);
     return true;
 }
 
@@ -2591,9 +2617,15 @@ void CMainWindow::ResizeChildWindows()
         const int mainWidth   = rect.right - rect.left;
         const int btnMargin   = CDPIAware::Instance().Scale(*this, 2);
 
-        HDWP      hDwp        = BeginDeferWindowPos(10);
+        SIZE toggleSize{};
+        Button_GetIdealSize(m_ribbonToggle, &toggleSize);
+        const int ribbonToggleWidth = max(toggleSize.cx + 2 * btnMargin, CDPIAware::Instance().Scale(*this, 72));
+        const int ribbonToggleX = mainWidth - 3 * (tabBtnWidth + btnMargin) - ribbonToggleWidth;
+        HDWP hDwp = BeginDeferWindowPos(12);
+        DeferWindowPos(hDwp, m_ribbonToggle, nullptr, ribbonToggleX, rect.top + m_ribbonHeight,
+                       ribbonToggleWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_statusBar, nullptr, rect.left, rect.bottom - m_statusBar.GetHeight(), mainWidth, m_statusBar.GetHeight(), flags);
-        DeferWindowPos(hDwp, m_tabBar, nullptr, treeWidth + rect.left, rect.top + m_ribbonHeight, mainWidth - treeWidth - (3 * (tabBtnWidth + btnMargin)) - btnMargin, rect.bottom - rect.top, flags);
+        DeferWindowPos(hDwp, m_tabBar, nullptr, treeWidth + rect.left, rect.top + m_ribbonHeight, max(0, ribbonToggleX - treeWidth - btnMargin), rect.bottom - rect.top, flags);
         DeferWindowPos(hDwp, m_tablistBtn, nullptr, mainWidth - (3 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_newTabBtn, nullptr, mainWidth - (2 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_closeTabBtn, nullptr, mainWidth - tabBtnWidth - btnMargin, rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
@@ -5764,6 +5796,7 @@ void CMainWindow::SetTheme(bool dark)
         DarkModeHelper::Instance().AllowDarkModeForApp(FALSE);
         DarkModeHelper::Instance().RefreshImmersiveColorPolicyState();
     }
+    CTheme::SetThemeForControl(m_ribbonToggle, dark);
     TreeView_SetBkColor(m_workspaceHeaders, CTheme::Instance().GetThemeColor(GetSysColor(COLOR_WINDOW)));
     TreeView_SetTextColor(m_workspaceHeaders, CTheme::Instance().GetThemeColor(GetSysColor(COLOR_WINDOWTEXT)));
     auto activeTabId = m_tabBar.GetCurrentTabId();

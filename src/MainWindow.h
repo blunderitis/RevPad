@@ -197,6 +197,7 @@ private:
     HRESULT                          LoadRibbonSettings(IUnknown* pView);
     HRESULT                          SaveRibbonSettings();
     HRESULT                          ResizeToRibbon();
+    bool                             SetRibbonVisible(bool visible);
     bool                             OnLButtonDown(UINT nFlags, POINT point);
     bool                             OnMouseMove(UINT nFlags, POINT point);
     bool                             OnLButtonUp(UINT nFlags, POINT point);
@@ -260,6 +261,7 @@ private:
     CScintillaWnd                                  m_editor;
     CFileTree                                      m_fileTree;
     CTabBtn                                        m_tablistBtn;
+    HWND                                           m_ribbonToggle{};
     CTabBtn                                        m_newTabBtn;
     CTabBtn                                        m_closeTabBtn;
     CProgressBar                                   m_progressBar;

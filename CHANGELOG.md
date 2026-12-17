@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, use the Ribbon checkbox beside the document tabs to hide or restore the ribbon. RevPad remembers your choice across launches.
+- Fixed the Close button on the Windows setup completion screen and the missing RevPad icon in the Start menu.
 - Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8, including declarations split across lines. Search for a type or function name on either side of the selected Git comparison.
 - Use F12, Alt+F12, and Shift+F12 for definitions, previews, and references in Rust and Go with the optional rust-analyzer and gopls language servers.
 - Run the Rust or Go test under the caret with Alt+Shift+F7. RevPad checks that the selected test ran and reports skipped or ambiguous tests.

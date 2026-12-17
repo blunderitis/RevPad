@@ -6,8 +6,9 @@
     <!-- Switching architectures at the same release replaces the previous MSI. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of RevPad is already installed." />
     <MediaTemplate EmbedCab="yes" />
-    <Icon Id="RevPadIcon" SourceFile="src\res\RevPad.ico"/>
-    <Property Id="ARPPRODUCTICON" Value="RevPadIcon"/>
+    <!-- Advertised shortcuts require the icon key to match the target's file extension. -->
+    <Icon Id="RevPad.exe" SourceFile="src\res\RevPad.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="RevPad.exe"/>
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/mandala-dev/RevPad"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <?if $(sys.BUILDARCH) = x86 ?>
@@ -19,7 +20,7 @@
         <Directory Id="INSTALLDIR" Name="RevPad">
           <Component Id="Editor" Guid="*">
             <File Id="EditorExe" Source="$(var.Editor)" Name="RevPad.exe" KeyPath="yes">
-              <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="RevPad" Advertise="yes" WorkingDirectory="INSTALLDIR"/>
+              <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="RevPad" Advertise="yes" Icon="RevPad.exe" IconIndex="0" WorkingDirectory="INSTALLDIR"/>
             </File>
             <RegistryValue Root="HKLM" Key="Software\RevPad" Name="InstallDir" Value="[INSTALLDIR]" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\RevPad.exe" Value="[#EditorExe]" Type="string"/>

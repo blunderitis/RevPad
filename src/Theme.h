@@ -54,6 +54,10 @@ public:
     /// subclassing is removed to ensure the behavior is
     /// identical to the original.
     static bool    SetThemeForDialog(HWND hWnd, bool bDark);
+    static void    SetThemeForControl(HWND hWnd, bool dark)
+    {
+        AdjustThemeForChildrenProc(hWnd, dark ? TRUE : FALSE);
+    }
 
 private:
     void                    Load();
