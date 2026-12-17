@@ -132,6 +132,9 @@
     <ClInclude Include="Indentation.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="OnlineHelp.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ReplaceAll.h">
       <Filter>Header Files</Filter>
     </ClInclude>

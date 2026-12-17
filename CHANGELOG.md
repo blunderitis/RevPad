@@ -4,6 +4,7 @@
 
 ## v2.0
 
+- Press F1 or choose Online Help in the command palette to open the [RevPad user guide](https://mandala-dev.github.io/revpad/docs/) in your default browser. The Windows ribbon’s help button and the Mac Help menu open the same guide.
 - Select a Git comparison from Review Tools, including staged changes, the previous commit, a branch point with main, a commit or ref, and a local checkpoint that survives commits.
 - Track review progress per workspace, mark files reviewed and advance, and hide reviewed files. Files that change again return to the review list.
 - Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8, including declarations split across lines. Search for a type or function name on either side of the selected Git comparison.

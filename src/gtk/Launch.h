@@ -5,6 +5,7 @@
 
 namespace Scintilla { class ScintillaCall; }
 
+void openOnlineHelp(GtkWindow* parent);
 void configureLaunchers(GtkWindow* parent);
 void populateLaunchMenu(GMenu* menu);
 void launchTool(GtkWindow* parent, const std::string& action, const std::string& command,

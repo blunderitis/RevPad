@@ -460,6 +460,7 @@
     <ClInclude Include="FunctionSignature.h" />
     <ClInclude Include="GitPorcelain.h" />
     <ClInclude Include="Indentation.h" />
+    <ClInclude Include="OnlineHelp.h" />
     <ClInclude Include="ReplaceAll.h" />
     <ClInclude Include="SnippetFields.h" />
     <ClInclude Include="TabState.h" />

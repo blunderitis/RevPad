@@ -1,5 +1,7 @@
 # RevPad guide
 
+**Online help.** Press **F1** or choose **Online Help** in the command palette to open the [RevPad user guide](https://mandala-dev.github.io/revpad/docs/) in your default browser. The Windows ribbon’s question mark and the Mac Help menu open the same guide.
+
 **Preferences.** Open Preferences from the compact toolbar or press Ctrl+Alt+Comma (Command+Option+Comma on macOS). Type part of a setting name and click its checkbox to change it. Changes are saved immediately.
 
 **Review changes.** Git markers in the workspace and tabs show which files changed. The editor highlights changes against HEAD by default, including unsaved edits. Use F9 and F10 to move between changes within the file without wrapping. Shift+F9 opens the next file in the workspace’s Git Changes list and Shift+F10 opens the previous one. Both wrap around and skip deleted files. Click a deletion marker to read the removed lines. Press F8 on a C/C++ file to explore incoming and outgoing include chains. Click a workspace path in the diagram to open it. [Watch the demo of Git change review, C++ definition lookup, and file dependencies](../RevPad-review.gif).

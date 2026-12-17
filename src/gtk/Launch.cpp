@@ -1,9 +1,22 @@
 #include "Launch.h"
+#include "../OnlineHelp.h"
 #include <cstdint>
 #include <string_view>
 #include "ScintillaTypes.h"
 #include "ScintillaCall.h"
 #include <map>
+
+void openOnlineHelp(GtkWindow* parent)
+{
+    if (gtk_show_uri_on_window(parent, OnlineHelpUrl, GDK_CURRENT_TIME, nullptr))
+        return;
+
+    auto* dialog = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR,
+        GTK_BUTTONS_CLOSE, "Could not open the default browser.");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", OnlineHelpUrl);
+    gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+}
 
 void configureLaunchers(GtkWindow* parent)
 {

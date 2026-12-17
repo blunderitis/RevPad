@@ -2557,6 +2557,7 @@ GtkWidget* createWindow(GtkApplication* app)
         [](gpointer data) { delete static_cast<ClangLookup*>(data); });
     const GActionEntry entries[] = {{"quit", +[](GSimpleAction*, GVariant*, gpointer window) { gtk_window_close(GTK_WINDOW(window)); }}, {"page-setup", printTab}, {"print-now", printTab}, {"print", printTab}, {"reload", reload}, {"reload-as", reload}, {"save-all", saveAll}, {"restore-session", sessionCommand}, {"save-session-drafts", sessionCommand, nullptr, "true"}, {"restore-on-start", sessionCommand, nullptr, "false"}, {"reopen", reopen}, {"recent-files", recent}, {"recent-folders", recent},{"palette", palette},
         {"configuration", +[](GSimpleAction*, GVariant*, gpointer frame) { showConfiguration(GTK_WINDOW(frame)); }},
+        {"online-help", +[](GSimpleAction*, GVariant*, gpointer frame) { openOnlineHelp(GTK_WINDOW(frame)); }},
         {"run", +[](GSimpleAction*, GVariant*, gpointer data) {
             auto* model = g_menu_new();
             populateLaunchMenu(model);
@@ -3124,6 +3125,11 @@ void installMacMenu(GtkApplication* app)
     g_menu_append(edit, "Replace…", "win.replace");
     g_menu_append_submenu(menu, "Edit", G_MENU_MODEL(edit));
     g_object_unref(edit);
+
+    auto* help = g_menu_new();
+    g_menu_append(help, "RevPad Online Help", "win.online-help");
+    g_menu_append_submenu(menu, "Help", G_MENU_MODEL(help));
+    g_object_unref(help);
     gtk_application_set_menubar(app, G_MENU_MODEL(menu));
     g_object_unref(menu);
 }

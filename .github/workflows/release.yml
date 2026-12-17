@@ -2,10 +2,13 @@ name: Coordinate RevPad release
 on:
   push:
     tags: ['v*']
+  # A manual run builds the Windows packages as an artifact only.
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   draft:
+    if: github.event_name == 'push' && github.event.created
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +55,7 @@ jobs:
 
   windows:
     needs: draft
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: windows-2022
     permissions:
       contents: read
@@ -76,6 +80,7 @@ jobs:
 
   upload-windows:
     needs: windows
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

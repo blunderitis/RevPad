@@ -674,15 +674,18 @@ void run(const fs::path& home)
     open(app, previewFile);
     auto previewEditor = editor(initialBook);
     auto previewAction = [&](const char* name) { g_action_group_activate_action(G_ACTION_GROUP(initialFrame), name, nullptr); };
-    auto checkNavigationKey = [&](const char* key, const char* action) {
+    auto checkShortcut = [&](const char* key, const char* action) {
         auto** actions = gtk_application_get_actions_for_accel(app, key);
-        check(actions && g_strv_length(actions) == 1 && g_str_equal(actions[0], action), "Incorrect Git navigation binding");
+        check(actions && g_strv_length(actions) == 1 && g_str_equal(actions[0], action), "Incorrect command shortcut");
         g_strfreev(actions);
     };
-    checkNavigationKey("F9", "win.next-change");
-    checkNavigationKey("F10", "win.previous-change");
-    checkNavigationKey("<Shift>F9", "win.next-changed-file");
-    checkNavigationKey("<Shift>F10", "win.previous-changed-file");
+    checkShortcut("F1", "win.online-help");
+    checkShortcut("<Primary>F1", "win.toggle-ribbon");
+    check(g_action_group_get_action_enabled(G_ACTION_GROUP(initialFrame), "online-help"), "Online Help is unavailable");
+    checkShortcut("F9", "win.next-change");
+    checkShortcut("F10", "win.previous-change");
+    checkShortcut("<Shift>F9", "win.next-changed-file");
+    checkShortcut("<Shift>F10", "win.previous-changed-file");
     auto pressFunctionKey = [&](guint keyval, guint modifiers = 0) {
         GdkKeymapKey* keys = nullptr;
         gint count = 0;

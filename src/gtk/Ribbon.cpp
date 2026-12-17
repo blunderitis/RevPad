@@ -155,6 +155,7 @@ constexpr Command commands[] = {
     {"signature-changes", "Signature Changes", "<Alt><Shift>F8"},
     {"run-test-at-caret", "Run Test at Caret", "<Alt><Shift>F7"},
     {"configuration", "Preferences", "<Primary><Alt>comma"},
+    {"online-help", "Online Help", "F1"},
     {"toggle-ribbon", "Show or Hide Ribbon", "<Primary>F1"},
     {"save-all", "Save All", "<Primary><Shift>s"},
     {"auto-save", "Auto Save", "<Alt><Shift>a"},

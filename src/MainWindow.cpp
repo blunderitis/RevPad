@@ -30,6 +30,7 @@
 #include "MRU.h"
 #include "KeyboardShortcutHandler.h"
 #include "AppUtils.h"
+#include "OnlineHelp.h"
 #include "PathUtils.h"
 #include "Theme.h"
 #include "PreserveChdir.h"
@@ -2127,6 +2128,20 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
         case cmdTabListDropdownMenu:
             ShowTablistDropdown(reinterpret_cast<HWND>(lParam), 0, 0, true);
             break;
+        case cmdOnlineHelp:
+        {
+            const auto url = CUnicodeUtils::StdGetUnicode(OnlineHelpUrl);
+            SHELLEXECUTEINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask  = SEE_MASK_FLAG_NO_UI;
+            info.hwnd   = *this;
+            info.lpVerb = L"open";
+            info.lpFile = url.c_str();
+            info.nShow  = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&info))
+                MessageBoxW(*this, (L"Could not open the default browser.\n\n" + url).c_str(), L"Online Help", MB_OK | MB_ICONERROR);
+            break;
+        }
         case cmdAbout:
             About();
             break;
@@ -2216,6 +2231,7 @@ bool CMainWindow::Initialize()
     CCommandHandler::Instance().AddCommand(cmdPasteHistory);
     CCommandHandler::Instance().AddCommand(cmdTabListDropdownMenu);
     CCommandHandler::Instance().AddCommand(cmdAbout);
+    CCommandHandler::Instance().AddCommand(cmdOnlineHelp);
     CCommandHandler::Instance().AddCommand(cmdSettings);
     CCommandHandler::Instance().AddCommand(cmdReviewTools);
     CCommandHandler::Instance().AddCommand(cmdSaveCheckpoint);

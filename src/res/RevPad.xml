@@ -852,7 +852,8 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
     <Command Name="cmdZoom100" Id="10001" />
     <Command Name="cmdZoomIn" Id="10002" />
     <Command Name="cmdZoomOut" Id="10003" />
-    <Command Name="cmdAbout" Id="10004" />
+    <Command Name="cmdAbout" Id="10004" LabelTitle="About RevPad" />
+    <Command Name="cmdOnlineHelp" Id="10041" LabelTitle="Online Help" TooltipTitle="Online Help" TooltipDescription="Open the RevPad guide in your browser (F1)" />
     <Command Name="cmdGotoBrace" Id="10005" />
     <!-- 10006 was Open Random File. Leave this ID unused. -->
     <Command Name="cmdCutPlain" Id="10007">
@@ -981,7 +982,7 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
   <Application.Views>
     <Ribbon>
       <Ribbon.HelpButton>
-        <HelpButton CommandName="cmdAbout" />
+        <HelpButton CommandName="cmdOnlineHelp" />
       </Ribbon.HelpButton>
       <Ribbon.ApplicationMenu>
         <ApplicationMenu CommandName="cmdFileMenu">
