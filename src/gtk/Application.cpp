@@ -1982,7 +1982,7 @@ void sessionCommand(GSimpleAction* action, GVariant*, gpointer data)
     else
     {
         const auto* key = g_action_get_name(G_ACTION(action));
-        bool enabled = !Preferences::get().flag(key, g_str_equal(key, "save-session-drafts"));
+        bool enabled = !Preferences::get().flag(key, true);
         Preferences::get().setFlag(key, enabled);
         g_simple_action_set_state(action, g_variant_new_boolean(enabled));
     }
@@ -2555,7 +2555,7 @@ GtkWidget* createWindow(GtkApplication* app)
         [](gpointer data) { delete static_cast<NavigationTrail*>(data); });
     g_object_set_data_full(G_OBJECT(frame), "clang-client", new ClangLookup,
         [](gpointer data) { delete static_cast<ClangLookup*>(data); });
-    const GActionEntry entries[] = {{"quit", +[](GSimpleAction*, GVariant*, gpointer window) { gtk_window_close(GTK_WINDOW(window)); }}, {"page-setup", printTab}, {"print-now", printTab}, {"print", printTab}, {"reload", reload}, {"reload-as", reload}, {"save-all", saveAll}, {"restore-session", sessionCommand}, {"save-session-drafts", sessionCommand, nullptr, "true"}, {"restore-on-start", sessionCommand, nullptr, "false"}, {"reopen", reopen}, {"recent-files", recent}, {"recent-folders", recent},{"palette", palette},
+    const GActionEntry entries[] = {{"quit", +[](GSimpleAction*, GVariant*, gpointer window) { gtk_window_close(GTK_WINDOW(window)); }}, {"page-setup", printTab}, {"print-now", printTab}, {"print", printTab}, {"reload", reload}, {"reload-as", reload}, {"save-all", saveAll}, {"restore-session", sessionCommand}, {"save-session-drafts", sessionCommand, nullptr, "true"}, {"restore-on-start", sessionCommand, nullptr, "true"}, {"reopen", reopen}, {"recent-files", recent}, {"recent-folders", recent},{"palette", palette},
         {"configuration", +[](GSimpleAction*, GVariant*, gpointer frame) { showConfiguration(GTK_WINDOW(frame)); }},
         {"online-help", +[](GSimpleAction*, GVariant*, gpointer frame) { openOnlineHelp(GTK_WINDOW(frame)); }},
         {"run", +[](GSimpleAction*, GVariant*, gpointer data) {
@@ -2616,7 +2616,7 @@ GtkWidget* createWindow(GtkApplication* app)
     auto* drafts = g_action_map_lookup_action(G_ACTION_MAP(frame), "save-session-drafts");
     g_simple_action_set_state(G_SIMPLE_ACTION(drafts), g_variant_new_boolean(Preferences::get().flag("save-session-drafts", true)));
     auto* restore = g_action_map_lookup_action(G_ACTION_MAP(frame), "restore-on-start");
-    g_simple_action_set_state(G_SIMPLE_ACTION(restore), g_variant_new_boolean(Preferences::get().flag("restore-on-start", false)));
+    g_simple_action_set_state(G_SIMPLE_ACTION(restore), g_variant_new_boolean(Preferences::get().flag("restore-on-start", true)));
     g_signal_connect(frame, "delete-event", G_CALLBACK(closeWindow), nullptr);
 
     auto* layout = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -3161,7 +3161,7 @@ void restoreAtStartup(GtkApplication* app)
     if (g_object_get_data(G_OBJECT(app), "startup-restored")) return;
     g_object_set_data(G_OBJECT(app), "startup-restored", GINT_TO_POINTER(1));
     restoreDrafts(app);
-    if (Preferences::get().flag("restore-on-start", false))
+    if (Preferences::get().flag("restore-on-start", true))
         loadSession(app, false);
 }
 

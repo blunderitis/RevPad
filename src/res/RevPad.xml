@@ -641,7 +641,7 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
         <Image>res/SessionLoadL.png</Image>
       </Command.LargeImages>
     </Command>
-    <Command Name="cmdSessionAutoLoad" LabelTitle="Load session on start" TooltipTitle="Load last session on start" TooltipDescription="Loads all files automatically that were open the last time RevPad got closed" Keytip="SAL">
+    <Command Name="cmdSessionAutoLoad" LabelTitle="Reopen saved tabs on startup" TooltipTitle="Reopen saved tabs on startup" TooltipDescription="Reopen the files that were open when you last closed RevPad" Keytip="SAL">
       <Command.LargeImages>
         <Image>res/SessionAutoL.png</Image>
       </Command.LargeImages>

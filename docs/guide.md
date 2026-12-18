@@ -1,5 +1,7 @@
 # RevPad guide
 
+RevPad is especially suited to editing and reviewing **C, C++, Rust, Go, and Scheme**. All five support syntax highlighting, Git change navigation, checkpoints, and review notes. For Scheme, open a `.scm` file or a `.sld` library and press F9 to jump to a change. RevPad can also recognize an extensionless script from its interpreter line or a form such as `(define-library …)`.
+
 **Online help.** Press **F1** or choose **Online Help** in the command palette to open the [RevPad user guide](https://mandala-dev.github.io/revpad/docs/) in your default browser. The Windows ribbon’s question mark and the Mac Help menu open the same guide.
 
 **Preferences.** Open Preferences from the compact toolbar or press Ctrl+Alt+Comma (Command+Option+Comma on macOS). Type part of a setting name and click its checkbox to change it. Changes are saved immediately.
@@ -50,15 +52,23 @@ Hover over the Git gutter beside a saved line for its author, date, commit, and 
 | Rust | [rust-analyzer](https://rust-analyzer.github.io/book/installation.html) | Open a Cargo project. The first lookup can take a moment while Cargo metadata loads. RevPad disables build scripts and procedural macros during navigation, so generated code may be missing. |
 | Go | [gopls](https://go.dev/gopls/) | Open a module with `go.mod` or a workspace with `go.work`. |
 
+**Reopen saved tabs.** By default, RevPad reopens files from your previous session and selects the tab you were using. Files that no longer exist are skipped. To disable this, open **Preferences**, search for **Reopen Saved Tabs on Startup**, and clear the checkbox. You can still use **Other > Load Last Session**. Workspace restoration and draft recovery are independent of this setting.
+
 **Recover unsaved edits.** RevPad snapshots edited tabs every five seconds, including untitled tabs and files you have opened. On restart, you can continue editing where you left off. If the original file changed on disk or disappeared, your edits open in a separate recovered tab. Saving or explicitly discarding a draft clears its recovery copy. Installed copies normally keep drafts in `%APPDATA%\RevPad\drafts`. Portable copies keep them beside the executable in `drafts`.
 
 **Switch workspaces.** Open or drop a folder to add it to the workspace pane. Select a folder header to move it below the other headers and show its files. Select the active header again to fold or expand it. Switching preserves open editor tabs. Git Changes and changed-file navigation use the active folder. RevPad restores existing workspace folders on startup and silently removes missing ones.
 
+**Close a workspace.** Select the **×** at the right end of its header. Your tabs, unsaved edits, and recent folders stay intact. Closing the active folder opens the most recently used remaining workspace. Closing the last one hides the pane. Closed workspaces stay closed when you restart RevPad.
+
 **Edit and browse.** Open a workspace file with one click, drop a folder to browse it, or reopen recent folders and files from the ribbon. RevPad starts in dark mode, highlights over 100 languages and file types, and supports large files and multiple encodings.
+
+**Choose syntax highlighting.** When RevPad doesn’t recognize a filename or extension, it checks the first 8 KiB for an interpreter line such as `#!/usr/bin/env python3` or distinctive C/C++, Rust, Go, Python, and Scheme code. In dark mode, Scheme libraries (`.sld`) and scripts (`.scm`) use colors inspired by VS Code’s Dark+ theme for Clojure.
+
+On Linux and macOS, use **Syntax Language** to correct a guess or select **Automatic** to restore detection. On Windows, choose a language from **Lexer**.
 
 ## Install
 
-On Windows x64, choose **RevPad-2.0-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
+On Windows x64, choose **RevPad-2.1-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
 
 ## Build
 
@@ -80,7 +90,7 @@ The editor reads RevPad's syntax definitions, follows EditorConfig indentation s
 
 **Other > Misc > Use System Theme** follows the desktop light or dark preference. The default is dark. **Other > Editor Font** sets the typeface and size for all tabs. The setting is remembered across restarts.
 
-Ctrl+Shift+T reopens a closed tab. **Other > Load Last Session** restores the files, active tab, selections, and workspace from your last clean exit. Enable **Load Session on Start** to restore them when launching RevPad without file arguments.
+Ctrl+Shift+T reopens a closed tab. **Other > Load Last Session** restores the files, active tab, selections, and workspace from your last clean exit. **Reopen Saved Tabs on Startup** is on by default.
 
 Modified documents are snapshotted every five seconds under `$XDG_DATA_HOME/revpad/drafts` (normally `~/.local/share/revpad/drafts`). Choose **Keep Draft** on close to resume next time. Recovery opens a separate copy if the original changed on disk.
 

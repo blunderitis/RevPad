@@ -45,7 +45,14 @@ struct AnnotationData
     std::string sText;
 };
 
-static auto lexDetectStrings = defaultLexDetectStrings;
+struct LexDetectStrings
+{
+    std::string              lang;
+    std::string              firstLine;
+    std::vector<std::string> extensions;
+};
+
+static std::vector<LexDetectStrings> lexDetectStrings;
 
 StyleData::StyleData()
     : foregroundColor(fgColor)
@@ -673,30 +680,25 @@ std::string CLexStyles::GetLanguageForDocument(const CDocument& doc, const CScin
     if (!lang.empty() && !hasExtOverride)
         return lang;
 
-    // no known extension, and no previously set lexer for this path:
-    // try using the file content to determine a lexer.
-    // Since this needs to be fast, we don't do excessive checks but
-    // keep it very, very simple.
     edit.Scintilla().SetDocPointer(doc.m_document);
     OnOutOfScope(
         edit.Scintilla().SetDocPointer(nullptr););
 
-    std::string line = edit.GetLine(0);
+    const auto sample = LanguageDetection::sample(edit.Scintilla());
+    auto line = LanguageDetection::firstLine(sample);
+    if (auto detected = LanguageDetection::fromFirstLine(line); !detected.empty()) return std::string(detected);
     for (const auto& m : lexDetectStrings)
     {
         auto foundPos = line.find(m.firstLine);
         if (((m.lang[0] == '-') && (foundPos == 0)) ||
             ((m.lang[0] == '+') && (foundPos != std::string::npos)))
         {
-            lang = &m.lang[1];
-            break;
+            return m.lang.substr(1);
         }
     }
-    // Unknown language,use "Text" as default
     if (lang.empty())
-        lang = "Text";
-
-    return lang;
+        lang = LanguageDetection::fromSource(sample);
+    return lang.empty() ? "Text" : lang;
 }
 
 std::wstring CLexStyles::GetUserExtensionsForLanguage(const std::wstring& lang) const

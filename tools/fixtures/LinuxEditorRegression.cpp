@@ -27,6 +27,7 @@
 #include "../../src/IncludeGraph.h"
 #include "Scintilla.h"
 #include "ScintillaWidget.h"
+#include "SciLexer.h"
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
@@ -372,6 +373,52 @@ void checkLanguageServers(GtkApplication* app, GtkWindow* frame, GtkNotebook* bo
               std::string_view(gtk_window_get_title(frame)).find(other.filename().string()) != std::string_view::npos,
               rust ? "rust-analyzer failed the cross-file navigation test" : "gopls failed the cross-file navigation test");
     }
+}
+
+void checkLanguageDetection(Scintilla::ScintillaCall& scratch)
+{
+    auto detect = [&](std::string_view name, std::string_view text, std::string_view expected) {
+        scratch.ClearAll();
+        scratch.AddText(text.size(), text.data());
+        auto actual = detectDocumentLanguage(name, {}, scratch);
+        if (actual != expected)
+            throw std::runtime_error("Language detection for " + std::string(name) + " expected '" +
+                                     std::string(expected) + "', got '" + std::string(actual) + "'");
+    };
+    detect("native", "/* license */\r\n# include <stdio.h>\r\n", "C/C++");
+    detect("native.unknown", "// test\nint main(void) { return 0; }", "C/C++");
+    detect("native", "namespace geometry {\nclass Point {};\n}", "C/C++");
+    detect("rust", "// test\npub async fn start() {}", "Rust");
+    detect("rust", "#[derive(Debug)]\npub struct Point(i32, i32);", "Rust");
+    detect("rust", "use std::io;\nfn main() {}", "Rust");
+    detect("go", "//go:build linux\n\npackage main\n", "Go");
+    detect("go", "package geometry\nfunc Area(w, h int) int { return w*h }", "Go");
+    detect("go", "package geometry\n\nconst Dimensions = 2", "Go");
+    detect("script", "#!/usr/bin/env -S python3.12 -u\n", "Python");
+    detect("script", "def one(): pass", "Python");
+    detect("script", "async def one() -> int:\n    return 1", "Python");
+    detect("script", "<?php echo 42;", "PHP");
+    detect("script", "#! /bin/bash\n", "Bash");
+    detect("script", "#!/usr/bin/env node\n", "JavaScript");
+    detect("script", "#!/usr/bin/env -S guile -s\n", "Scheme");
+    detect("script", "\xEF\xBB\xBF#!r6rs\n", "Scheme");
+    detect("script", "#lang scheme\n", "Scheme");
+    detect("library", "#| package main |#\n ; comment\n (define-library (sample lib)\n", "Scheme");
+    detect("script.unknown", "(import (scheme base) (scheme write))\n", "Scheme");
+    detect("lib.SLD", "", "Scheme");
+    detect("script.scm", "", "Scheme");
+    detect("script.lisp", "(define x 123)", "Lisp");
+    detect("source.rs", "(define x 123)", "Rust");
+    detect("Makefile", "fn main() {}", "Makefile");
+    detect("empty", "", "");
+    detect("notes", "How to use (define x 42) in a program\n", "");
+    detect("notes", "/*\n#include <vector>\n*/\n; (define x 1)\n// fn main() {}", "");
+    detect("notes", "(define-something-else x)", "");
+    detect("notes", "def broken(", "");
+    detect("notes", "#!/usr/bin/env pythonista", "");
+    detect("notes", "```rust\nfn main() {}\n```", "");
+    detect("notes", std::string(16384, ' ') + "(define x 1)", "");
+    detect("binary", std::string("fn main() {}") + '\0', "");
 }
 
 void checkProjectTools(const fs::path& home)
@@ -764,6 +811,17 @@ void run(const fs::path& home)
             auto* dialog = GTK_WIDGET(item->data);
             auto* filter = GTK_ENTRY(childOfType(dialog, GTK_TYPE_SEARCH_ENTRY));
             auto* list = GTK_LIST_BOX(childOfType(dialog, GTK_TYPE_LIST_BOX));
+            gtk_entry_set_text(filter, "reopen saved tabs");
+            auto* savedTabs = gtk_list_box_get_selected_row(list);
+            check(savedTabs, "Preferences could not find Reopen Saved Tabs on Startup");
+            auto* restore = GTK_TOGGLE_BUTTON(gtk_bin_get_child(GTK_BIN(savedTabs)));
+            check(g_str_equal(gtk_actionable_get_action_name(GTK_ACTIONABLE(restore)), "win.restore-on-start") &&
+                  gtk_toggle_button_get_active(restore), "Reopening saved tabs should default to on");
+            gtk_button_clicked(GTK_BUTTON(restore));
+            check(!Preferences::get().flag("restore-on-start", true) && !gtk_toggle_button_get_active(restore),
+                  "Disabling tab restoration did not persist");
+            gtk_button_clicked(GTK_BUTTON(restore));
+            check(Preferences::get().flag("restore-on-start", false), "Re-enabling tab restoration did not persist");
             gtk_entry_set_text(filter, "line numbers");
             auto* row = gtk_list_box_get_selected_row(list);
             auto* toggle = GTK_TOGGLE_BUTTON(gtk_bin_get_child(GTK_BIN(row)));
@@ -1455,6 +1513,7 @@ void run(const fs::path& home)
     }
     action("new");
     auto whitespace = editor(book);
+    checkLanguageDetection(whitespace);
     checkEditing(whitespace);
     whitespace.SetTabWidth(4);
     whitespace.SetText("é\tname  \r\n\t\"x\ty\"  \r\n");
@@ -2088,6 +2147,37 @@ void run(const fs::path& home)
     check(editor(book).Lexer() == detectedLexer, "Automatic did not restore first-line detection");
     action("close");
 
+    for (auto name : {"math.sld", "math.scm", "math"})
+    {
+        auto file = root / name;
+        std::string program = ";; example\n(define (square n) (* n n))\n(display \"answer\")\n(square 42)\n";
+        std::ofstream(file) << program;
+        open(app, file);
+        auto scheme = editor(book);
+        scheme.Colourise(0, -1);
+        check(scheme.Lexer() == SCLEX_LISP && scheme.StyleGetBack(0) == 0x1E1E1E,
+              "Scheme did not select the dark Lisp lexer");
+        auto color = [&](const char* token) { return scheme.StyleGetFore(scheme.StyleIndexAt(program.find(token))); };
+        check(color("define") == 0xC086C5 && color("display") == 0xAADCDC && color("square") == 0xFEDC9C &&
+              color(";;") == 0x55996A && color("answer") == 0x7891CE && color("42") == 0xA8CEB5 &&
+              color("(") == 0xD4D4D4, "Scheme Dark+ token colors were lost");
+        if (!file.has_extension())
+        {
+            action("theme");
+            check(scheme.StyleGetBack(0) == 0xFFFFFF, "The dark Scheme theme leaked into light mode");
+            action("theme");
+            check(scheme.StyleGetBack(0) == 0x1E1E1E, "Switching back to dark mode lost Scheme highlighting");
+            chooseOption("syntax-language", "Lisp");
+            check(scheme.Lexer() == SCLEX_LISP && scheme.StyleGetBack(0) != 0x1E1E1E,
+                  "Scheme colors changed the ordinary Lisp palette");
+            chooseOption("syntax-language", "Plain Text");
+            check(scheme.Lexer() != SCLEX_LISP, "Automatic Scheme detection displaced Plain Text");
+            chooseOption("syntax-language", "Automatic");
+            check(scheme.Lexer() == SCLEX_LISP && !scheme.Modify(), "Automatic did not restore Scheme");
+        }
+        action("close");
+    }
+
     auto mappedPath = root / "exact.revmap";
     std::ofstream(snippetDir / "userconfig") << "\xef\xbb\xbf[language]\r\nPython=revmap;revsecondary\r\n"
         "[autolanguage]\r\nXml=revmap;revauto\r\n[filelanguage]\r\nXml=some/path/NAMED.REVMAP\r\n"
@@ -2196,17 +2286,18 @@ void run(const fs::path& home)
     action("close");
 
     auto unknownA = root / "first.revtest", unknownB = root / "second.REVTEST";
-    std::ofstream(unknownA) << "def one(): pass";
-    std::ofstream(unknownB) << "def two(): pass";
+    std::ofstream(unknownA) << "fn one() {}";
+    std::ofstream(unknownB) << "fn two() {}";
     open(app, unknownA);
+    check(editor(book).Lexer() == SCLEX_RUST, "Unknown extension did not use Rust content");
     chooseOption("syntax-language", "Python");
     action("close");
     open(app, unknownB);
-    check(editor(book).Lexer() == 2 && !editor(book).Modify(), "Unknown extension did not inherit its saved syntax language");
+    check(editor(book).Lexer() == SCLEX_PYTHON && !editor(book).Modify(), "Unknown extension did not inherit its saved syntax language");
     chooseOption("syntax-language", "Automatic");
     action("close");
     open(app, unknownA);
-    check(editor(book).Lexer() != 2, "Clearing an extension override did not restore automatic detection");
+    check(editor(book).Lexer() == SCLEX_RUST, "Clearing an extension override did not restore automatic detection");
     action("close");
     auto python = root / "script.py";
     std::ofstream(python) << "# sample\n";
@@ -2549,16 +2640,51 @@ void run(const fs::path& home)
           status == 0, "Restoring drafts in a fresh process failed");
 }
 
-std::vector<GtkButton*> workspaceButtons(GtkWidget* pane)
+std::vector<GtkButton*> workspaceButtons(GtkWidget* pane, const char* name = nullptr)
 {
     auto* headers = childOfType(pane, GTK_TYPE_BOX, "workspace-folders");
     check(headers, "Missing workspace headers");
     std::vector<GtkButton*> buttons;
     auto* children = gtk_container_get_children(GTK_CONTAINER(headers));
     for (auto* child = children; child; child = child->next)
-        buttons.push_back(GTK_BUTTON(child->data));
+    {
+        auto* button = childOfType(GTK_WIDGET(child->data), name ? GTK_TYPE_BUTTON : GTK_TYPE_TOGGLE_BUTTON, name);
+        check(button, "Missing workspace row button");
+        buttons.push_back(GTK_BUTTON(button));
+    }
     g_list_free(children);
     return buttons;
+}
+
+void checkClosingWorkspaces(GtkWidget* pane)
+{
+    auto& prefs = Preferences::get();
+    auto folders = prefs.workspaceFolders();
+    auto recents = prefs.recentItems(true);
+    auto* active = workspaceFolder(pane);
+    auto* contents = gtk_widget_get_parent(childOfType(pane, GTK_TYPE_STACK));
+    gtk_button_clicked(workspaceButtons(pane).back());
+    gtk_button_clicked(workspaceButtons(pane, "workspace-close").front());
+    check(workspaceFolder(pane) == active && !gtk_widget_get_visible(contents) &&
+          prefs.workspaceFolders() == std::vector<std::string>{folders.back()} && prefs.lastFolder() == folders.back(),
+          "Closing an inactive workspace changed the active folder or unfolded it");
+
+    auto* older = g_file_new_for_uri(folders.front().c_str());
+    setWorkspaceFolder(pane, older);
+    g_object_unref(older);
+    gtk_button_clicked(workspaceButtons(pane).back());
+    gtk_button_clicked(workspaceButtons(pane, "workspace-close").back());
+    auto* expected = g_file_new_for_uri(folders.back().c_str());
+    check(workspaceFolder(pane) && g_file_equal(workspaceFolder(pane), expected) && gtk_widget_get_visible(contents) &&
+          prefs.lastFolder() == folders.back() && workspaceButtons(pane).size() == 1,
+          "Closing the folded active workspace did not expand the previous folder");
+    g_object_unref(expected);
+    gtk_button_clicked(workspaceButtons(pane, "workspace-close").front());
+    check(!workspaceFolder(pane) && workspaceReview(pane).root.empty() && !gtk_widget_get_visible(pane) &&
+          workspaceButtons(pane).empty() && prefs.workspaceFolders().empty() && prefs.lastFolder().empty(),
+          "Closing the last workspace left the pane or review session active");
+    check(prefs.recentItems(true).size() == recents.size() && prefs.pinned("folders", folders.front()),
+          "Closing a workspace removed a recent folder or pin");
 }
 
 void checkSession(bool restart)
@@ -2612,6 +2738,10 @@ void checkSession(bool restart)
               "Restored draft could not undo to its on-disk contents");
         restored.Redo();
         check(restored.Modify(), "Restored draft redo failed");
+        checkClosingWorkspaces(workspace);
+        check(gtk_notebook_get_n_pages(book) == 2 && restored.Modify() &&
+              restored.StringOfRange({0, restored.Length()}) == "second edited document\n",
+              "Closing a workspace changed an open document");
         std::string diskText;
         std::getline(std::ifstream(fs::path(g_get_user_config_dir()).parent_path() / "two.txt"), diskText);
         check(diskText == "second document", "Exit draft overwrote the source file");
@@ -2638,6 +2768,7 @@ void checkSession(bool restart)
         check(gtk_notebook_get_n_pages(book) == 2 && title().find("Untitled 2") != std::string::npos,
               "New did not create the next numbered tab");
         g_object_unref(blank);
+        action("restore-on-start");
         gtk_widget_destroy(GTK_WIDGET(frame));
     }
     else
@@ -2688,7 +2819,6 @@ void checkSession(bool restart)
         view.FoldLine(1, Scintilla::FoldAction::Contract);
         view.SetScrollWidth(6200);
         view.SetSel(6, 2);
-        g_action_group_activate_action(G_ACTION_GROUP(frame), "restore-on-start", nullptr);
         auto* workspace = GTK_WIDGET(g_object_get_data(G_OBJECT(frame), "workspace-pane"));
         gtk_paned_set_position(GTK_PANED(gtk_widget_get_parent(workspace)), 280);
         gtk_window_resize(frame, 900, 600);
@@ -2708,6 +2838,9 @@ void checkSession(bool restart)
         int status = 0;
         check(g_spawn_sync(nullptr, args, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr, &status, nullptr) &&
               status == 0, "Session restoration in a fresh process failed");
+        args[1] = const_cast<gchar*>("--closed-workspaces");
+        check(g_spawn_sync(nullptr, args, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr, &status, nullptr) &&
+              status == 0, "A closed workspace was restored on startup");
 
         auto removed = root / "removed workspace";
         fs::create_directory(removed);
@@ -2715,8 +2848,8 @@ void checkSession(bool restart)
         auto folders = prefs.workspaceFolders();
         auto* uri = g_file_get_uri(directory);
         folders.push_back(uri);
+        prefs.setWorkspaceFolders(folders, uri);
         g_free(uri);
-        prefs.setWorkspaceFolders(folders);
         prefs.remember("folders", directory);
         g_object_unref(directory);
         fs::remove(removed);
@@ -2868,7 +3001,7 @@ int main(int argc, char** argv)
             checkRecovery();
             return 0;
         }
-        if (argc == 2 && std::string_view(argv[1]) == "--missing-workspace")
+        if (argc == 2 && (std::string_view(argv[1]) == "--missing-workspace" || std::string_view(argv[1]) == "--closed-workspaces"))
         {
             gtk_init(nullptr, nullptr);
             auto* app = createRevPadApplication();
@@ -2877,8 +3010,18 @@ int main(int argc, char** argv)
             g_application_activate(G_APPLICATION(app));
             auto* frame = gtk_application_get_active_window(app);
             auto* pane = GTK_WIDGET(g_object_get_data(G_OBJECT(frame), "workspace-pane"));
-            check(workspaceButtons(pane).size() == 2 && Preferences::get().workspaceFolders().size() == 2,
-                  "Missing workspace was not pruned while retaining the two existing folders");
+            if (std::string_view(argv[1]) == "--closed-workspaces")
+            {
+                check(workspaceButtons(pane).empty() && !gtk_widget_get_visible(pane) && Preferences::get().lastFolder().empty(),
+                      "Startup restored a workspace from Recents after closing the last one");
+                auto* book = GTK_NOTEBOOK(childOfType(GTK_WIDGET(frame), GTK_TYPE_NOTEBOOK));
+                check(!Preferences::get().flag("restore-on-start", true) && !Preferences::get().session().files.empty() &&
+                      gtk_notebook_get_n_pages(book) == 1 && editor(book).Length() == 0,
+                      "Disabling tab restoration lost the saved session or reopened its tabs");
+            }
+            else
+                check(workspaceButtons(pane).size() == 2 && Preferences::get().workspaceFolders().size() == 2,
+                      "Missing workspace was not pruned while retaining the two existing folders");
             check(!workspaceFolder(pane), "Missing last folder fell back to the session, pinned folder, or current directory");
             gtk_widget_destroy(GTK_WIDGET(frame));
             g_object_unref(app);

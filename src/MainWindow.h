@@ -172,6 +172,8 @@ private:
     void                             SaveWorkspaceFolders();
     void                             UpdateWorkspaceHeaders();
     void                             OpenWorkspaceFolder(const std::wstring& path);
+    void                             CloseWorkspaceFolder(size_t index);
+    void                             ActivateWorkspaceFolder(const std::wstring& path);
     void                             HandleDropFiles(HDROP hDrop, bool externalDrop = false);
     void                             HandleTabDroppedOutside(int tab, POINT pt);
     void                             SendTabToWindow(DocID id, HWND target);

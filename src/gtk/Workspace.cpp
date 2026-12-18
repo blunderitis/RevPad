@@ -43,7 +43,7 @@ struct Workspace
     GCancellable* gitCancel{};
     WorkspaceStatus marks;
     Review::Session session;
-    GtkWidget* comparison{};
+    GtkLabel* comparisonLabel{};
     GtkTreeView* changes{};
     GtkStack* modes{};
     GtkWidget* headers{};
@@ -55,15 +55,23 @@ struct Workspace
     std::map<std::string, std::unique_ptr<DirectoryWatch>> watches;
     guint gitTimer{};
 
-    ~Workspace()
+    void stopStatus()
     {
         if (gitTimer)
+        {
             g_source_remove(gitTimer);
+            gitTimer = 0;
+        }
         if (gitCancel)
         {
             g_cancellable_cancel(gitCancel);
-            g_object_unref(gitCancel);
+            g_clear_object(&gitCancel);
         }
+    }
+
+    ~Workspace()
+    {
+        stopStatus();
         g_cancellable_cancel(cancel);
         g_object_unref(cancel);
         g_clear_object(&root);
@@ -135,7 +143,7 @@ void updateChanges(Workspace& state)
     }
     auto caption = state.session.label() + "  " + std::to_string(reviewed) + "/" + std::to_string(total) +
         (state.session.hideReviewed ? "  filtered" : "") + "  ▾";
-    gtk_button_set_label(GTK_BUTTON(state.comparison), caption.c_str());
+    gtk_label_set_text(state.comparisonLabel, caption.c_str());
     g_clear_object(&selection);
     for (auto& [name, group] : groups)
     {
@@ -161,11 +169,7 @@ void startStatus(Workspace& state)
 {
     if (!state.root)
         return;
-    if (state.gitCancel)
-    {
-        g_cancellable_cancel(state.gitCancel);
-        g_clear_object(&state.gitCancel);
-    }
+    state.stopStatus();
     state.gitCancel = g_cancellable_new();
     auto* task = g_task_new(state.root, state.gitCancel, +[](GObject*, GAsyncResult* result, gpointer data) {
         auto* task = G_TASK(result);
@@ -540,6 +544,8 @@ void configureTree(GtkTreeView* tree, Workspace* state)
     gtk_tree_view_append_column(tree, column);
 }
 
+void closeWorkspaceFolder(GtkButton* button, gpointer data);
+
 void renderFolders(GtkWidget* pane, Workspace& state)
 {
     bool hadFocus = gtk_container_get_focus_child(GTK_CONTAINER(state.headers)) != nullptr;
@@ -552,6 +558,8 @@ void renderFolders(GtkWidget* pane, Workspace& state)
         auto* folder = g_file_new_for_uri(uri.c_str());
         bool active = state.root && g_file_equal(state.root, folder);
         bool expanded = active && !state.folded;
+        auto* header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_style_context_add_class(gtk_widget_get_style_context(header), GTK_STYLE_CLASS_LINKED);
         auto* button = gtk_toggle_button_new();
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), expanded);
         auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
@@ -569,11 +577,20 @@ void renderFolders(GtkWidget* pane, Workspace& state)
         gtk_label_set_xalign(GTK_LABEL(label), 0);
         gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_START);
         gtk_widget_set_tooltip_text(button, path);
+        auto* close = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
+        gtk_widget_set_name(close, "workspace-close");
+        gtk_widget_set_focus_on_click(close, FALSE);
+        gtk_widget_set_tooltip_text(close, "Close workspace");
+        atk_object_set_name(gtk_widget_get_accessible(close), (std::string("Close workspace ") + path).c_str());
         g_free(path);
         gtk_box_pack_start(GTK_BOX(row), arrow, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(row), label, TRUE, TRUE, 0);
         gtk_container_add(GTK_CONTAINER(button), row);
-        gtk_box_pack_start(GTK_BOX(state.headers), button, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(header), button, TRUE, TRUE, 0);
+        gtk_box_pack_end(GTK_BOX(header), close, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(state.headers), header, FALSE, FALSE, 0);
+        g_object_set_data_full(G_OBJECT(close), "folder", g_object_ref(folder), g_object_unref);
+        g_signal_connect(close, "clicked", G_CALLBACK(closeWorkspaceFolder), pane);
         g_object_set_data_full(G_OBJECT(button), "folder", folder, g_object_unref);
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* clicked, gpointer data) {
             auto* pane = GTK_WIDGET(data);
@@ -588,11 +605,66 @@ void renderFolders(GtkWidget* pane, Workspace& state)
             else
                 setWorkspaceFolder(pane, folder);
         }), pane);
-        gtk_widget_show_all(button);
+        gtk_widget_show_all(header);
         if (active && hadFocus) gtk_widget_grab_focus(button);
     }
     gtk_widget_show(state.headers);
     gtk_widget_set_visible(state.contents, state.root && !state.folded);
+}
+
+void resetFolder(GtkWidget* pane, Workspace& state, GFile* directory)
+{
+    state.stopStatus();
+    g_cancellable_cancel(state.cancel);
+    g_object_unref(state.cancel);
+    state.cancel = g_cancellable_new();
+    state.watches.clear();
+    state.marks.clear();
+    state.statusReady = state.statusAvailable = state.chooseModeOnOpen = false;
+    g_clear_object(&state.reveal);
+    g_set_object(&state.root, directory);
+    auto* local = directory ? g_file_get_path(directory) : nullptr;
+    state.session = local ? Review::Session(local, std::filesystem::path(g_get_user_config_dir()) / "revpad") : Review::Session{};
+    g_free(local);
+    gtk_tree_store_clear(GTK_TREE_STORE(gtk_tree_view_get_model(state.tree)));
+    gtk_tree_store_clear(GTK_TREE_STORE(gtk_tree_view_get_model(state.changes)));
+    gtk_stack_set_visible_child_name(state.modes, "all");
+    auto* frame = gtk_widget_get_toplevel(pane);
+    if (G_IS_ACTION_GROUP(frame)) g_action_group_activate_action(G_ACTION_GROUP(frame), "review-refresh", nullptr);
+}
+
+void closeWorkspaceFolder(GtkButton* button, gpointer data)
+{
+    auto* pane = GTK_WIDGET(data);
+    auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+    auto& prefs = Preferences::get();
+    auto* folder = G_FILE(g_object_get_data(G_OBJECT(button), "folder"));
+    auto* uri = g_file_get_uri(folder);
+    std::erase(state.folders, std::string(uri));
+    g_free(uri);
+    if (state.root && g_file_equal(state.root, folder))
+    {
+        state.folded = false;
+        if (prefs.flag("workspace-folded", false)) prefs.setFlag("workspace-folded", false);
+        // The last header is the most recently active workspace.
+        while (!state.folders.empty())
+        {
+            auto* next = g_file_new_for_uri(state.folders.back().c_str());
+            if (g_file_query_file_type(next, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_DIRECTORY)
+            {
+                prefs.setWorkspaceFolders(state.folders, state.folders.back());
+                setWorkspaceFolder(pane, next, false);
+                g_object_unref(next);
+                return;
+            }
+            g_object_unref(next);
+            state.folders.pop_back();
+        }
+        resetFolder(pane, state, nullptr);
+    }
+    prefs.setWorkspaceFolders(state.folders, prefs.lastFolder());
+    renderFolders(pane, state);
+    if (state.folders.empty()) gtk_widget_hide(pane);
 }
 
 }
@@ -643,10 +715,13 @@ GtkWidget* createWorkspace(GtkApplication* app, OpenWorkspaceFile open)
     gtk_box_pack_start(GTK_BOX(pane), state->contents, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(state->contents), switcher, FALSE, FALSE, 0);
     auto* controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    state->comparison = gtk_button_new();
-    gtk_actionable_set_action_name(GTK_ACTIONABLE(state->comparison), "win.review-tools");
-    gtk_widget_set_tooltip_text(state->comparison, "Review tools and comparison · reviewed / changed files");
-    gtk_box_pack_start(GTK_BOX(controls), state->comparison, TRUE, TRUE, 0);
+    auto* review = gtk_button_new();
+    state->comparisonLabel = GTK_LABEL(gtk_label_new(nullptr));
+    gtk_label_set_ellipsize(state->comparisonLabel, PANGO_ELLIPSIZE_MIDDLE);
+    gtk_container_add(GTK_CONTAINER(review), GTK_WIDGET(state->comparisonLabel));
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(review), "win.review-tools");
+    gtk_widget_set_tooltip_text(review, "Review tools and comparison · reviewed / changed files");
+    gtk_box_pack_start(GTK_BOX(controls), review, TRUE, TRUE, 0);
     auto* mark = gtk_button_new_with_label("✓");
     gtk_widget_set_tooltip_text(mark, "Mark reviewed and advance, or reopen a reviewed file (Ctrl+F9)");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(mark), "win.mark-reviewed");
@@ -682,7 +757,7 @@ GtkWidget* createWorkspace(GtkApplication* app, OpenWorkspaceFile open)
             state->folders.push_back(uri);
         g_object_unref(folder);
     }
-    if (state->folders != saved) prefs.setWorkspaceFolders(state->folders);
+    if (state->folders != saved) prefs.setWorkspaceFolders(state->folders, prefs.lastFolder());
     gtk_widget_show_all(state->contents);
     gtk_widget_set_no_show_all(state->contents, TRUE);
     renderFolders(pane, *state);
@@ -699,28 +774,16 @@ void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember)
     auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
     auto& prefs = Preferences::get();
     auto* uri = g_file_get_uri(directory);
-    if (state.folders.empty() || state.folders.back() != uri)
+    if (state.folders.empty() || state.folders.back() != uri || prefs.lastFolder() != uri)
     {
         std::erase(state.folders, std::string(uri));
         state.folders.emplace_back(uri);
-        prefs.setWorkspaceFolders(state.folders);
+        prefs.setWorkspaceFolders(state.folders, uri);
     }
     g_free(uri);
     state.folded = !remember && prefs.flag("workspace-folded", false);
     if (remember && prefs.flag("workspace-folded", false)) prefs.setFlag("workspace-folded", false);
-    g_cancellable_cancel(state.cancel);
-    g_object_unref(state.cancel);
-    state.cancel = g_cancellable_new();
-    g_clear_object(&state.reveal);
-    g_set_object(&state.root, directory);
-    auto* local = g_file_get_path(directory);
-    state.session = local ? Review::Session(local, std::filesystem::path(g_get_user_config_dir()) / "revpad") : Review::Session{};
-    g_free(local);
-    auto* frame = gtk_widget_get_toplevel(pane);
-    if (G_IS_ACTION_GROUP(frame)) g_action_group_activate_action(G_ACTION_GROUP(frame), "review-refresh", nullptr);
-    state.watches.clear();
-    state.marks.clear();
-    gtk_stack_set_visible_child_name(state.modes, "all");
+    resetFolder(pane, state, directory);
     state.chooseModeOnOpen = true;
     // The full status includes untracked files and can take longer on large checkouts.
     auto* probe = g_task_new(directory, state.cancel, +[](GObject*, GAsyncResult* result, gpointer data) {
@@ -736,13 +799,10 @@ void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember)
         g_task_return_boolean(task, hasTrackedWorkspaceChanges(G_FILE(folder), cancel));
     });
     g_object_unref(probe);
-    state.statusReady = false;
-    gtk_tree_store_clear(GTK_TREE_STORE(gtk_tree_view_get_model(state.changes)));
     updateChanges(state);
     startStatus(state);
     if (remember) Preferences::get().remember("folders", directory);
     auto* store = GTK_TREE_STORE(gtk_tree_view_get_model(state.tree));
-    gtk_tree_store_clear(store);
     GtkTreeIter root, placeholder;
     auto* name = g_file_get_parse_name(directory);
     gtk_tree_store_insert_with_values(store, &root, nullptr, 0, Label, name, File, directory,

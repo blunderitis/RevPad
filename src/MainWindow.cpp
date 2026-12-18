@@ -71,6 +71,55 @@ IUIFramework* g_pFramework = nullptr; // Reference to the Ribbon framework.
 
 namespace
 {
+std::wstring WorkspaceHeaderLabel(const std::wstring& path, bool expanded)
+{
+    std::wstring name = CPathUtils::GetFileName(path);
+    if (name.empty()) name = path;
+    return (expanded ? L"\u25BE " : L"\u25B8 ") + name + L"   " + path;
+}
+
+RECT WorkspaceCloseRect(HWND headers, HTREEITEM item)
+{
+    RECT row{}, client{};
+    if (!TreeView_GetItemRect(headers, item, &row, FALSE) || !GetClientRect(headers, &client))
+        return {};
+    row.right = client.right;
+    row.left = max(0L, row.right - (row.bottom - row.top));
+    return row;
+}
+
+LRESULT DrawWorkspaceHeader(const NMCUSTOMDRAW& draw, const std::vector<std::wstring>& folders, bool folded)
+{
+    if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (draw.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+    const auto index = static_cast<size_t>(draw.lItemlParam);
+    if (index >= folders.size()) return CDRF_DODEFAULT;
+
+    auto headers = draw.hdr.hwndFrom;
+    auto item = reinterpret_cast<HTREEITEM>(draw.dwItemSpec);
+    auto close = WorkspaceCloseRect(headers, item);
+    if (IsRectEmpty(&close)) return CDRF_DODEFAULT;
+    RECT row{0, close.top, close.right, close.bottom};
+    const bool selected = (draw.uItemState & CDIS_SELECTED) != 0;
+    const bool active = (TreeView_GetItemState(headers, item, TVIS_BOLD) & TVIS_BOLD) != 0;
+    const auto label = WorkspaceHeaderLabel(folders[index], active && !folded);
+    auto dc = draw.hdc;
+    const int saved = SaveDC(dc);
+    SetDCBrushColor(dc, selected ? GetSysColor(COLOR_HIGHLIGHT) : TreeView_GetBkColor(headers));
+    FillRect(dc, &row, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    SetTextColor(dc, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : TreeView_GetTextColor(headers));
+    SetBkMode(dc, TRANSPARENT);
+    RECT text = row;
+    text.left += GetSystemMetrics(SM_CXEDGE);
+    text.right = close.left;
+    constexpr UINT flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+    DrawTextW(dc, label.c_str(), -1, &text, flags | DT_END_ELLIPSIS);
+    DrawTextW(dc, L"\u00D7", 1, &close, flags | DT_CENTER);
+    if (draw.uItemState & CDIS_FOCUS) DrawFocusRect(dc, &row);
+    RestoreDC(dc, saved);
+    return CDRF_SKIPDEFAULT;
+}
+
 // The ribbon uses native Rich Edit children for font and numeric fields.
 LRESULT CALLBACK RibbonEditSubclass(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR)
 {
@@ -907,7 +956,10 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             const NMHDR& nmHdr = *pnmHdr;
             if (nmHdr.hwndFrom == m_workspaceHeaders)
             {
-                if (nmHdr.code == NM_CLICK || nmHdr.code == NM_RETURN)
+                if (nmHdr.code == NM_CUSTOMDRAW)
+                    return DrawWorkspaceHeader(*reinterpret_cast<NMCUSTOMDRAW*>(lParam), m_workspaceFolders, m_workspaceFolded);
+                bool close = nmHdr.code == TVN_KEYDOWN && reinterpret_cast<NMTVKEYDOWN*>(lParam)->wVKey == VK_DELETE;
+                if (nmHdr.code == NM_CLICK || nmHdr.code == NM_RETURN || close)
                 {
                     auto item = TreeView_GetSelection(m_workspaceHeaders);
                     if (nmHdr.code == NM_CLICK)
@@ -916,13 +968,25 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
                         GetCursorPos(&hit.pt);
                         ScreenToClient(m_workspaceHeaders, &hit.pt);
                         item = TreeView_HitTest(m_workspaceHeaders, &hit);
+                        if (item)
+                        {
+                            const auto rect = WorkspaceCloseRect(m_workspaceHeaders, item);
+                            close = PtInRect(&rect, hit.pt) != FALSE;
+                        }
                     }
                     TVITEMW info{};
                     info.mask = TVIF_PARAM;
                     info.hItem = item;
                     if (item && TreeView_GetItem(m_workspaceHeaders, &info))
                     {
-                        auto path = m_workspaceFolders.at(static_cast<size_t>(info.lParam));
+                        const auto index = static_cast<size_t>(info.lParam);
+                        if (index >= m_workspaceFolders.size()) return TRUE;
+                        if (close)
+                        {
+                            CloseWorkspaceFolder(index);
+                            return TRUE;
+                        }
+                        auto path = m_workspaceFolders[index];
                         if (CPathUtils::PathCompare(path, m_fileTree.GetPath()) == 0)
                         {
                             m_workspaceFolded = !m_workspaceFolded;
@@ -2477,9 +2541,7 @@ void CMainWindow::UpdateWorkspaceHeaders()
     {
         const auto& path = m_workspaceFolders[i];
         bool active = CPathUtils::PathCompare(path, m_fileTree.GetPath()) == 0;
-        std::wstring name = CPathUtils::GetFileName(path);
-        if (name.empty()) name = path;
-        std::wstring label = (active && !m_workspaceFolded ? L"\u25BE " : L"\u25B8 ") + name + L"   " + path;
+        auto label = WorkspaceHeaderLabel(path, active && !m_workspaceFolded);
         TVINSERTSTRUCTW item{};
         item.hParent = TVI_ROOT;
         item.hInsertAfter = TVI_LAST;
@@ -2496,7 +2558,7 @@ void CMainWindow::UpdateWorkspaceHeaders()
 
 void CMainWindow::SetReviewWorkspace(const std::wstring& path)
 {
-    m_review = Review::Session(path, CAppUtils::GetDataPath());
+    m_review = path.empty() ? Review::Session{} : Review::Session(path, CAppUtils::GetDataPath());
     auto active = m_tabBar.GetCurrentTabId();
     if (m_docManager.HasDocumentID(active))
         Review::paintNotes(m_editor.Scintilla(), m_review, m_docManager.GetDocumentFromID(active).m_path);
@@ -2509,14 +2571,40 @@ void CMainWindow::SetReviewWorkspace(const std::wstring& path)
 void CMainWindow::OpenWorkspaceFolder(const std::wstring& path)
 {
     if (!PathIsDirectoryW(path.c_str())) return;
+    std::erase_if(m_workspaceFolders, [&](const auto& other) { return CPathUtils::PathCompare(path, other) == 0; });
+    m_workspaceFolders.push_back(path);
+    ActivateWorkspaceFolder(path);
+}
+
+void CMainWindow::CloseWorkspaceFolder(size_t index)
+{
+    const bool active = CPathUtils::PathCompare(m_workspaceFolders[index], m_fileTree.GetPath()) == 0;
+    m_workspaceFolders.erase(m_workspaceFolders.begin() + index);
+    if (!active && !m_workspaceFolders.empty())
+    {
+        SaveWorkspaceFolders();
+        UpdateWorkspaceHeaders();
+        return;
+    }
+
+    while (!m_workspaceFolders.empty() && !PathIsDirectoryW(m_workspaceFolders.back().c_str()))
+        m_workspaceFolders.pop_back();
+    ActivateWorkspaceFolder(m_workspaceFolders.empty() ? std::wstring{} : m_workspaceFolders.back());
+}
+
+void CMainWindow::ActivateWorkspaceFolder(const std::wstring& path)
+{
     auto& settings = CIniSettings::Instance();
     settings.SetString(L"Workspace", L"LastFolder", path.c_str());
     settings.SetInt64(L"Workspace", L"Folded", 0);
     m_workspaceFolded = false;
-    std::erase_if(m_workspaceFolders, [&](const auto& other) { return CPathUtils::PathCompare(path, other) == 0; });
-    m_workspaceFolders.push_back(path);
     SaveWorkspaceFolders();
     SetReviewWorkspace(path);
+    if (path.empty())
+    {
+        ShowFileTree(false);
+        SetFocus(m_editor);
+    }
     UpdateWorkspaceHeaders();
     m_gitRefreshNeeded = true;
     RefreshGitStatus();

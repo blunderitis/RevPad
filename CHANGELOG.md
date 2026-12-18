@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v2.1
+
+- Reopen saved tabs on startup by default. Turn off **Reopen Saved Tabs on Startup** in Preferences to skip them while keeping workspace restoration and draft recovery.
+- Recognize C/C++, Rust, Go, Python, and Scheme source in files with missing or unknown extensions. Detect more scripts by their interpreter line.
+- Highlight Scheme libraries (`.sld`) and scripts (`.scm`) with dark colors inspired by VS Code’s Dark+ theme for Clojure.
+- Close a workspace with the × at the right of its header. Open tabs and recent folders stay intact. Closing the active workspace switches to the most recently used remaining folder.
+
+The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
+
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.1 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v2.1/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v2.1/tools/BuildLinuxReviewEngine.sh).
+
 ## v2.0
 
 - Press F1 or choose Online Help in the command palette to open the [RevPad user guide](https://mandala-dev.github.io/revpad/docs/) in your default browser. The Windows ribbon’s help button and the Mac Help menu open the same guide.

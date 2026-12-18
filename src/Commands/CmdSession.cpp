@@ -57,8 +57,7 @@ static void SetAutoLoad(bool bAutoLoad)
 
 static bool GetAutoLoad()
 {
-    bool bAutoLoad = CIniSettings::Instance().GetInt64(sessionSection(), L"autoload", 0) != 0;
-    return bAutoLoad;
+    return CIniSettings::Instance().GetInt64(sessionSection(), L"autoload", 1) != 0;
 }
 
 static std::wstring GetBackupPath()

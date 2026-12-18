@@ -50,7 +50,7 @@ public:
     void setNumber(const char* key, int value);
     std::vector<RecentItem<std::string>> recentItems(bool foldersOnly = false) const;
     std::vector<std::string> workspaceFolders() const;
-    void setWorkspaceFolders(const std::vector<std::string>& folders);
+    void setWorkspaceFolders(const std::vector<std::string>& folders, const std::string& active);
     std::string lastFolder() const;
     bool pinned(const char* kind, const std::string& uri) const;
     void setPinned(const char* kind, const std::string& uri, bool pin);

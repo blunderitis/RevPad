@@ -343,9 +343,12 @@ std::vector<std::string> Preferences::workspaceFolders() const
     return last.empty() ? std::vector<std::string>{} : std::vector<std::string>{last};
 }
 
-void Preferences::setWorkspaceFolders(const std::vector<std::string>& folders)
+void Preferences::setWorkspaceFolders(const std::vector<std::string>& folders, const std::string& active)
 {
     writeList(config, "workspace", "folders", folders);
+    // Keep an explicit empty key so startup won't migrate a closed folder from Recents.
+    bool listed = std::find(folders.begin(), folders.end(), active) != folders.end();
+    g_key_file_set_string(config, "workspace", "last-folder", listed ? active.c_str() : "");
     flush();
 }
 
@@ -361,12 +364,8 @@ void Preferences::remember(const char* kind, GFile* file)
 {
     auto values = readList(config, "recent", kind);
     gchar* uri = g_file_get_uri(file);
-    bool changedFolder = g_str_equal(kind, "folders") && lastFolder() != uri;
-    if (changedFolder)
-        g_key_file_set_string(config, "workspace", "last-folder", uri);
     if (!values.empty() && values.front() == uri)
     {
-        if (changedFolder) flush();
         g_free(uri);
         return;
     }

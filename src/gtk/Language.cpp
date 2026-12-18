@@ -350,14 +350,13 @@ std::string_view detectDocumentLanguage(std::string_view filename, std::string_v
     if (language.empty()) language = byExtension;
     if (language.empty()) language = automatic;
     if (!language.empty() && !checkContent) return language;
-    auto line = editor.StringOfRange({0, editor.LineEndPosition(0)});
-    for (const auto& rule : defaultLexDetectStrings)
-        if (rule.lang.front() == '+' ? line.find(rule.firstLine) != line.npos : line.starts_with(rule.firstLine))
-            return std::string_view(rule.lang).substr(1);
+    const auto sample = LanguageDetection::sample(editor);
+    auto line = LanguageDetection::firstLine(sample);
+    if (auto detected = LanguageDetection::fromFirstLine(line); !detected.empty()) return detected;
     for (const auto& [lang, markers] : rules)
         for (const auto& [anywhere, marker] : markers)
             if (anywhere ? line.find(marker) != line.npos : line.starts_with(marker)) return lang;
-    return language;
+    return language.empty() ? LanguageDetection::fromSource(sample) : language;
 }
 
 static const char* syntaxSection(std::string_view language)

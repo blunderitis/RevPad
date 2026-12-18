@@ -121,7 +121,7 @@ constexpr Command commands[] = {
     {"spell-comments", "Only Comments, Strings and Text", "<Primary><Alt><Shift>m", "Main", "Spell Check"},
     {"spell-uppercase", "Include Uppercase", "<Primary><Alt><Shift>u", "Main", "Spell Check"},
     {"restore-session", "Load Last Session", "<Primary><Alt><Shift>r", "Other", "Workspace", "SessionLoadL.png"},
-    {"restore-on-start", "Load Session on Start", "<Primary><Alt><Shift>i", "Other", "Workspace", "SessionAutoL.png"},
+    {"restore-on-start", "Reopen Saved Tabs on Startup", "<Primary><Alt><Shift>i", "Other", "Workspace", "SessionAutoL.png", "Reopen Tabs"},
     {"save-session-drafts", "Auto-save on Close", "<Primary><Alt><Shift>d", "Other", "Workspace"},
     {"reveal-file", "Show in File Tree", "<Primary><Alt><Shift>f", "Other", "Workspace"},
     {"palette", "Commands", "<Primary><Shift>p", "Other", "Workspace"},
@@ -258,6 +258,7 @@ void installRibbonStyle()
             opacity: 1;
         }
         .revpad-tabs button { border-radius: 0; border: 0; padding: 1px 12px; min-height: 20px; }
+        #workspace-split .revpad-tabs button { min-width: 0; padding: 1px 4px; }
         .revpad-tabs button:checked { box-shadow: inset 0 -2px @theme_selected_bg_color; }
         .revpad-command { padding: 0 2px; min-height: 16px; min-width: 16px; }
         .revpad-split-arrow { padding: 0; min-width: 12px; }

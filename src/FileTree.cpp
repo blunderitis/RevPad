@@ -142,11 +142,11 @@ void CFileTree::SetPath(const std::wstring& path, bool forceRefresh, bool opened
     // Document tracking may refresh the current root, but only opening a folder switches it.
     if (!openedFolder && m_explicitWorkspace && CPathUtils::PathCompare(path, m_path) != 0)
         return;
-    if (openedFolder) m_explicitWorkspace = true;
+    if (openedFolder) m_explicitWorkspace = !path.empty();
     if (openedFolder || m_path != path)
     {
         ++m_workspaceGeneration;
-        m_chooseView = true;
+        m_chooseView = !path.empty();
         m_changesOnly = false;
         PostMessage(GetParent(*this), WM_GITSTATUSCHANGED, 0, 0);
         InvalidateUICommand(cmdWorkspaceChangesOnly, UI_INVALIDATIONS_PROPERTY, &UI_PKEY_BooleanValue);

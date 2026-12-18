@@ -65,7 +65,8 @@ inline constexpr unsigned cppForeground(int style, unsigned fallback)
 inline constexpr bool supports(std::string_view language, std::string_view lexer)
 {
     return ((language == "C/C++" || language == "Go") && lexer == "cpp") ||
-           (language == "Rust" && lexer == "rust");
+           (language == "Rust" && lexer == "rust") ||
+           (language == "Scheme" && lexer == "lisp");
 }
 
 // VS Code Dark Modern inherits its token colors from Dark+ and Dark (Visual Studio).
@@ -78,12 +79,28 @@ inline constexpr unsigned plain = 0xCCCCCC, op = 0xD4D4D4;
 
 inline constexpr unsigned background(std::string_view language)
 {
+    if (language == "Scheme") return 0x1E1E1E;
     return language == "C/C++" ? rgb(0x12, 0x13, 0x14) : 0x1F1F1F;
 }
 
 inline constexpr unsigned foreground(std::string_view language, int style, unsigned fallback)
 {
     if (language == "C/C++") return cppForeground(style, fallback);
+    if (language == "Scheme")
+    {
+        // Adapt Dark+'s Clojure colors to the Lisp lexer's two Scheme word lists.
+        switch (style)
+        {
+            case SCE_LISP_KEYWORD: return control;       // Definitions and special forms.
+            case SCE_LISP_KEYWORD_KW: return function;  // Standard procedures.
+            case SCE_LISP_SYMBOL: case SCE_LISP_SPECIAL: return keyword;
+            case SCE_LISP_IDENTIFIER: return variable;
+            case SCE_LISP_COMMENT: case SCE_LISP_MULTI_COMMENT: return comment;
+            case SCE_LISP_STRING: case SCE_LISP_STRINGEOL: return literal;
+            case SCE_LISP_NUMBER: return number;
+            default: return op;
+        }
+    }
     if (language == "Go")
     {
         switch (style)
