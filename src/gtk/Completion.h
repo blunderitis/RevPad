@@ -5,6 +5,7 @@
 #include "../SnippetFields.h"
 #include <vector>
 #include "Language.h"
+#include "../SchemeSource.h"
 #include <map>
 
 class Completion
@@ -13,7 +14,7 @@ public:
     explicit Completion(Scintilla::ScintillaCall& editor) : editor(editor) {}
     void refreshSnippets();
     void setLanguage(std::string_view name);
-    void suggest(bool manual);
+    void suggest(bool manual, const Scheme::Names* project = nullptr);
     void suggestCalculation();
     void suggestClosingTag();
     bool suggestPath();

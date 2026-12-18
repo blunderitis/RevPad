@@ -35,10 +35,17 @@ jobs:
     runs-on: windows-2022
 
     steps:
-    - uses: actions/checkout@v3.2.0
+    - uses: actions/checkout@v4
       with:
         fetch-depth: 2
         submodules: recursive
+    - name: Fetch pinned Cppcheck source once for all Windows architectures
+      uses: actions/checkout@v4
+      with:
+        repository: cppcheck-opensource/cppcheck
+        ref: a436ca35ed1887bee789765122b65ed2d7a7e045
+        path: third-party/cppcheck-2.22.0
+        persist-credentials: false
 
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v1.1.3
@@ -88,11 +95,16 @@ jobs:
           cmake --build build/linux --parallel 4
       - name: Run editor and session tests
         run: xvfb-run -a ctest --test-dir build/linux --output-on-failure --no-tests=error
+      - name: Verify the optional Scheme download and console in a temporary profile
+        run: xvfb-run -a timeout 120 build/linux/revpad_gtk_regression --scheme install
       - name: Package Linux editor and pinned Cppcheck
         run: tools/BuildLinuxBundle.sh build/linux
       - name: Verify the packaged review engine
         run: |
           tar -xzf build/linux/RevPad-Linux.tar.gz -C "$RUNNER_TEMP"
+          version=$(head -1 version.txt | tr -d '\r')
+          "$RUNNER_TEMP/RevPad/bin/revpad" --version | grep -Fx "RevPad $version (Linux)"
+          sha256sum build/linux/RevPad-Linux.tar.gz
           build/linux/revpad_review_regression "$RUNNER_TEMP/RevPad/libexec/revpad/cppcheck/cppcheck"
           cp build/linux/revpad_gtk_regression "$RUNNER_TEMP/RevPad/bin/"
           xvfb-run -a "$RUNNER_TEMP/RevPad/bin/revpad_gtk_regression" --review
@@ -147,13 +159,17 @@ jobs:
           fi
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/RevPad" --version
+          codesign -dvv "$app"
+          version=$(head -1 version.txt | tr -d '\r')
+          test "$(plutil -extract CFBundleVersion raw -o - "$app/Contents/Info.plist")" = "$version"
+          "$app/Contents/MacOS/RevPad" --version | grep -Fx "RevPad $version (macOS)"
           engine="$app/Contents/Resources/cppcheck/cppcheck"
           lipo "$engine" -verify_arch arm64
           codesign --verify --strict "$engine"
           test "$("$engine" --version)" = "Cppcheck 2.22.0"
           PATH=/usr/bin:/bin build/macos/revpad_review_regression "$engine"
           ditto -c -k --keepParent "$app" build/macos/RevPad-macOS-arm64.zip
+          shasum -a 256 build/macos/RevPad-macOS-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: RevPad-macOS-arm64

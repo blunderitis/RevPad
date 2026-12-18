@@ -450,6 +450,11 @@
     <ClInclude Include="GitStatus.h" />
     <ClInclude Include="Review\Work.h" />
     <ClInclude Include="Review\Editor.h" />
+    <ClInclude Include="SchemeRuntime.h" />
+    <ClInclude Include="SchemeEditor.h" />
+    <ClInclude Include="SchemePackages.h" />
+    <ClInclude Include="Review\ImageDiff.h" />
+    <ClInclude Include="SchemeSource.h" />
     <ClInclude Include="Review\Session.h" />
     <ClInclude Include="Review\Functions.h" />
     <ClInclude Include="Review\ScannerPlatform.h" />
@@ -614,6 +619,12 @@
     <ClCompile Include="IncludeGraph.cpp">
       <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
+    <ClCompile Include="SchemeRuntime.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SchemeSource.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Review\Session.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -632,6 +643,7 @@
     <ClCompile Include="FileTree.cpp" />
     <ClCompile Include="KeyboardShortcutHandler.cpp" />
     <ClCompile Include="LexStyles.cpp" />
+    <ClCompile Include="ImageDiffWin.cpp" />
     <ClCompile Include="ReviewTools.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="MRU.cpp" />

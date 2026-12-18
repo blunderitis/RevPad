@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "SchemeConsole.h"
 #include "../Indentation.h"
 #include "LauncherWait.h"
 #include "../AutoBraces.h"
@@ -77,7 +78,7 @@ struct EditorTab
     GtkWidget* tabLabel{};
     std::unique_ptr<GitChanges> git;
     std::string draftPath, recoveredName, draftError;
-    guint draftTimer = 0;
+    guint draftTimer = 0, schemeTimer = 0;
     bool keepDraft = false, saving = false, closing = false;
     std::string autoSaveError;
     bool following = false, protectedBeforeFollow = false;
@@ -98,6 +99,7 @@ struct EditorTab
 
     ~EditorTab()
     {
+        if (schemeTimer) g_source_remove(schemeTimer);
         if (draftTimer)
             g_source_remove(draftTimer);
         g_clear_object(&file);
@@ -158,6 +160,9 @@ void syncViewActions(EditorTab& tab)
         auto* action = g_action_map_lookup_action(G_ACTION_MAP(tab.frame), name);
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(enabled));
     };
+    for (auto key : {"scheme-evaluate", "scheme-document", "scheme-run", "scheme-inline", "scheme-expand",
+                     "scheme-next", "scheme-previous", "scheme-callers"})
+        g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(tab.frame), key)), tab.language == "Scheme");
     bool showChanges = Preferences::get().flag("show-git-changes", true);
     set("show-git-changes", showChanges);
     for (auto key : {"previous-change", "next-change"})
@@ -246,16 +251,35 @@ void loadSyntaxOverride(EditorTab& tab)
             }
 }
 
+void scheduleScheme(EditorTab& tab)
+{
+    if (tab.schemeTimer) g_source_remove(tab.schemeTimer);
+    tab.schemeTimer = 0;
+    if (tab.language != "Scheme") return;
+    tab.schemeTimer = g_timeout_add(140, +[](gpointer data) -> gboolean {
+        auto& current = *static_cast<EditorTab*>(data);
+        current.schemeTimer = 0;
+        if (current.language != "Scheme" || current.closing) return G_SOURCE_REMOVE;
+        auto text = Scheme::buffer(current.editor);
+        Scheme::Source source(text);
+        Scheme::colour(current.editor, &source, editorUsesDarkTheme());
+        schemeNames(current.frame);
+        return G_SOURCE_REMOVE;
+    }, &tab);
+}
+
 void setFileLanguage(EditorTab& window)
 {
     applyEditorTheme(window.widget, window.editor);
     gchar* basename = window.file ? g_file_get_basename(window.file) : nullptr;
     gchar* path = window.file ? g_file_get_path(window.file) : nullptr;
+    if (window.language == "Scheme") Scheme::colour(window.editor, nullptr, false);
     window.language = window.languageOverride ? *window.languageOverride :
         detectDocumentLanguage(basename ? basename : "", path ? path : "", window.editor);
     g_free(path);
     window.comment = configureLanguage(window.editor, window.language, editorUsesDarkTheme());
     window.completion->setLanguage(window.language);
+    scheduleScheme(window);
     g_free(basename);
 }
 
@@ -428,6 +452,7 @@ void notify(ScintillaObject*, gint, SCNotification* event, gpointer data)
     {
         window.spellingDirty = true;
         window.marks.invalidate();
+        scheduleScheme(window);
         scheduleDraft(window);
         window.completion->modified(event->position, event->length, (event->modificationType & SC_MOD_INSERTTEXT) != 0);
     }
@@ -476,14 +501,15 @@ void notify(ScintillaObject*, gint, SCNotification* event, gpointer data)
         window.completion->accept(event->text, event->position);
     if (event->nmhdr.code == SCN_CHARADDED)
     {
-        indentNewLine(window.editor, event->ch);
+        if (window.language == "Scheme") Scheme::typed(window.editor, event->ch, event->ch == ' ' ? schemeNames(window.frame) : nullptr);
+        else indentNewLine(window.editor, event->ch);
         if (event->ch >= ' ' && window.completion->suggestPath()) return;
         if (event->ch == '=')
             window.completion->suggestCalculation();
         else if (event->ch == '/')
             window.completion->suggestClosingTag();
         else if (event->ch >= 128 || (event->ch > 0 && g_ascii_isalnum(event->ch)))
-            window.completion->suggest(false);
+            window.completion->suggest(false, window.language == "Scheme" ? schemeNames(window.frame) : nullptr);
     }
     if (event->nmhdr.code == SCN_ZOOM)
     {
@@ -664,6 +690,7 @@ void lookupSymbol(GSimpleAction* action, GVariant*, gpointer data)
 {
     auto* frame = GTK_WIDGET(data);
     auto& tab = *currentTab(frame);
+    if (tab.language == "Scheme") return schemeCommand(frame, g_action_get_name(G_ACTION(action)));
     if (!tab.file || !g_file_is_native(tab.file))
     {
         auto* dialog = gtk_message_dialog_new(GTK_WINDOW(frame), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
@@ -825,9 +852,9 @@ void showChangedFunctions(GtkWidget* frame, const Review::Session& session, bool
         scintilla_object_send_message(sci, SCI_GETDIRECTSTATUSFUNCTION, 0, 0)),
         scintilla_object_send_message(sci, SCI_GETDIRECTPOINTER, 0, 0));
     auto lookup = [](const auto& file) { return functionDefinition(languageForFile(file.filename().string())); };
-    const auto functions = signatures ? Review::changedSignatures(work.sources, scratch, lookup)
+    const auto functions = signatures ? Review::changedSignatures(work.sources, scratch, lookup, work.callers)
                                       : Review::changedFunctions(session, work.ranges, scratch, lookup);
-    if (functions.empty()) throw std::runtime_error(signatures ? "No signature changes found in C/C++, Rust or Go."
+    if (functions.empty()) throw std::runtime_error(signatures ? "No signature changes found in C/C++, Rust, Go or Scheme."
                                                                : "No changed functions found in saved files.");
     std::vector<ChoiceRow> rows;
     std::vector<ChoiceComparison> comparisons;
@@ -981,6 +1008,8 @@ void codeReview(GSimpleAction* action, GVariant*, gpointer data)
     auto* tab = currentTab(frame);
     auto* file = tab ? tab->file : nullptr;
     const std::string_view command = g_action_get_name(G_ACTION(action));
+    if (tab && tab->language == "Scheme")
+        return schemeCommand(frame, command);
     std::string testName;
     if (command == "run-test-at-caret")
     {
@@ -2238,6 +2267,7 @@ void editAction(GSimpleAction* action, GVariant*, gpointer data)
     else if (name == "functions")
     {
         auto from = location(tab);
+        if (tab.language == "Scheme") return schemeCommand(tab.frame, "functions");
         showFunctions(GTK_WINDOW(tab.frame), tab.editor, functionDefinition(tab.language));
         trail(tab.frame).record(std::move(from), location(tab));
     }
@@ -2361,7 +2391,7 @@ void editAction(GSimpleAction* action, GVariant*, gpointer data)
             tab.editor.AutoCCancel();
     }
     else if (name == "completion")
-        tab.completion->suggest(true);
+        tab.completion->suggest(true, tab.language == "Scheme" ? schemeNames(tab.frame) : nullptr);
     else if (name == "configure-styles")
     {
         if (configureSyntaxStyles(GTK_WINDOW(tab.frame), tab.language))
@@ -2556,6 +2586,10 @@ GtkWidget* createWindow(GtkApplication* app)
     g_object_set_data_full(G_OBJECT(frame), "clang-client", new ClangLookup,
         [](gpointer data) { delete static_cast<ClangLookup*>(data); });
     const GActionEntry entries[] = {{"quit", +[](GSimpleAction*, GVariant*, gpointer window) { gtk_window_close(GTK_WINDOW(window)); }}, {"page-setup", printTab}, {"print-now", printTab}, {"print", printTab}, {"reload", reload}, {"reload-as", reload}, {"save-all", saveAll}, {"restore-session", sessionCommand}, {"save-session-drafts", sessionCommand, nullptr, "true"}, {"restore-on-start", sessionCommand, nullptr, "true"}, {"reopen", reopen}, {"recent-files", recent}, {"recent-folders", recent},{"palette", palette},
+        {"scheme-console", schemeAction}, {"scheme-evaluate", schemeAction}, {"scheme-document", schemeAction},
+        {"scheme-run", schemeAction}, {"scheme-inline", schemeAction}, {"scheme-expand", schemeAction},
+        {"scheme-next", schemeAction}, {"scheme-previous", schemeAction}, {"scheme-callers", schemeAction},
+        {"scheme-install", schemeAction}, {"scheme-interpreter", schemeAction},
         {"configuration", +[](GSimpleAction*, GVariant*, gpointer frame) { showConfiguration(GTK_WINDOW(frame)); }},
         {"online-help", +[](GSimpleAction*, GVariant*, gpointer frame) { openOnlineHelp(GTK_WINDOW(frame)); }},
         {"run", +[](GSimpleAction*, GVariant*, gpointer data) {
@@ -2655,7 +2689,40 @@ GtkWidget* createWindow(GtkApplication* app)
         g_source_remove(GPOINTER_TO_UINT(timer));
     }), GUINT_TO_POINTER(gitPoll));
     gtk_paned_pack1(GTK_PANED(panes), workspace, FALSE, TRUE);
-    gtk_paned_pack2(GTK_PANED(panes), book, TRUE, TRUE);
+    auto* editorPanel = withSchemeConsole(frame, book, +[](GtkWidget* frame) {
+        auto path = [](GFile* file) {
+            gchar* value = file ? g_file_get_path(file) : nullptr;
+            std::filesystem::path result(value ? value : "");
+            g_free(value);
+            return result;
+        };
+        auto* tab = currentTab(frame);
+        SchemeTab current;
+        current.workspace = path(workspaceFolder(workspacePane(frame)));
+        if (tab)
+        {
+            current.editor = &tab->editor;
+            current.widget = tab->widget;
+            current.file = path(tab->file);
+            current.modified = tab->modified();
+            current.scheme = tab->language == "Scheme";
+            if (current.workspace.empty()) current.workspace = current.file.parent_path();
+        }
+        return current;
+    }, +[](GtkWidget* frame, const std::filesystem::path& path, int line, int column) {
+        auto* file = path.empty() ? nullptr : g_file_new_for_path(path.c_str());
+        if (file) showWindow(gtk_window_get_application(GTK_WINDOW(frame)), file);
+        auto* tab = currentTab(frame);
+        if (tab && (!file || (tab->file && g_file_equal(file, tab->file))))
+        {
+            auto n = std::clamp<Scintilla::Line>(line - 1, 0, tab->editor.LineCount() - 1);
+            auto pos = tab->editor.PositionFromLine(n) + std::max(0, column - 1);
+            revealPosition(tab->editor, std::min(pos, tab->editor.LineEndPosition(n)));
+            gtk_widget_grab_focus(tab->widget);
+        }
+        g_clear_object(&file);
+    });
+    gtk_paned_pack2(GTK_PANED(panes), editorPanel, TRUE, TRUE);
     auto& prefs = Preferences::get();
     gtk_paned_set_position(GTK_PANED(panes), std::max(0, prefs.number("workspace-width", 240)));
     gtk_box_pack_start(GTK_BOX(layout), panes, TRUE, TRUE, 0);
@@ -2701,7 +2768,11 @@ GtkWidget* createWindow(GtkApplication* app)
     g_signal_connect(book, "switch-page", G_CALLBACK(+[](GtkNotebook* book, GtkWidget* page, guint, gpointer data) {
         auto* from = tabAt(book, gtk_notebook_get_current_page(book));
         auto* to = static_cast<EditorTab*>(g_object_get_data(G_OBJECT(page), "document"));
-        if (from && from != to) autoSave(*from);
+        if (from && from != to)
+        {
+            clearWorkspaceImageCursor(workspacePane(GTK_WIDGET(data)));
+            autoSave(*from);
+        }
         if (from && to)
             trail(GTK_WIDGET(data)).record(location(*from), location(*to));
     }), frame);

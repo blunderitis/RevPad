@@ -18,6 +18,7 @@
 #include "stdafx.h"
 #include "Review/Scanner.h"
 #include "FileTree.h"
+#include "MainWindow.h"
 #include "ChangedFileNavigation.h"
 #include "RevPadUI.h"
 #include "DarkModeHelper.h"
@@ -147,6 +148,7 @@ void CFileTree::SetPath(const std::wstring& path, bool forceRefresh, bool opened
     {
         ++m_workspaceGeneration;
         m_chooseView = !path.empty();
+        m_imagePath.clear();
         m_changesOnly = false;
         PostMessage(GetParent(*this), WM_GITSTATUSCHANGED, 0, 0);
         InvalidateUICommand(cmdWorkspaceChangesOnly, UI_INVALIDATIONS_PROPERTY, &UI_PKEY_BooleanValue);
@@ -996,18 +998,31 @@ std::vector<std::wstring> CFileTree::ChangedFilePaths() const
     return paths;
 }
 
+bool CFileTree::PreviewImage(std::wstring path)
+{
+    m_imagePath.clear();
+    if (!m_pMainWindow->ShowImageDiff(path)) return false;
+    m_imagePath = std::move(path);
+    m_imageTab = HasActiveDocument() ? GetActiveDocument().m_path : std::wstring{};
+    return true;
+}
+
 void CFileTree::NavigateChangedFile(bool previous)
 {
     const auto files = ChangedFilePaths();
-    const auto current = HasActiveDocument() ? GetActiveDocument().m_path : std::wstring{};
+    auto current = HasActiveDocument() ? GetActiveDocument().m_path : std::wstring{};
+    if (!m_imagePath.empty() && current == m_imageTab) current = m_imagePath;
     auto found = std::find_if(files.begin(), files.end(), [&](const auto& path) {
         return CPathUtils::PathCompare(path, current) == 0;
     });
     openAdjacentChangedFile(files.size(), found - files.begin(), previous, [&](size_t i) {
         const auto& path = files[i];
-        auto attributes = GetFileAttributesW(path.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
-        if (OpenFile(path.c_str(), OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) < 0) return false;
+        if (!PreviewImage(path))
+        {
+            auto attributes = GetFileAttributesW(path.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+            if (OpenFile(path.c_str(), OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) < 0) return false;
+        }
         if (m_changesOnly)
             if (auto item = GetItemForPath(path))
             {

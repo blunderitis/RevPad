@@ -102,6 +102,11 @@
     <ClInclude Include="Review\Editor.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SchemeRuntime.h" />
+    <ClInclude Include="SchemeEditor.h" />
+    <ClInclude Include="SchemePackages.h" />
+    <ClInclude Include="Review\ImageDiff.h" />
+    <ClInclude Include="SchemeSource.h" />
     <ClInclude Include="Review\Session.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -486,9 +491,12 @@
     <ClCompile Include="RevPad.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ImageDiffWin.cpp" />
     <ClCompile Include="ReviewTools.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SchemeRuntime.cpp" />
+    <ClCompile Include="SchemeSource.cpp" />
     <ClCompile Include="Review\Session.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -1,7 +1,9 @@
 #include "../../src/gtk/Application.h"
+#include "../../src/SchemeEditor.h"
 #include "../../src/Review/ProjectTools.h"
 #include "../../src/Review/Editor.h"
 #include "../../src/Review/Functions.h"
+#include "../../src/Review/ImageDiff.h"
 #include "../../src/Review/ScannerPlatform.h"
 #include "../../src/gtk/ExecutablePath.h"
 #include "../../src/gtk/Language.h"
@@ -2985,11 +2987,264 @@ void checkRecovery()
     g_object_unref(restored);
 }
 }
+void checkImages(const fs::path& home)
+{
+    auto root = home / "image project";
+    fs::create_directory(root);
+    const fs::path name = "app icon.PnG";
+    check(Review::isImage(name) && Review::isImage("tab.ICO") && !Review::isImage("icon.svg") &&
+          !Review::isImage("image.png.cpp"), "Image routing used the wrong extension");
+    auto asset = [](const char* file) {
+        const auto dir = fs::path(__FILE__).parent_path().parent_path().parent_path() / "src/res";
+        std::ifstream in(dir / file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    auto icon = asset("RevPad.ico"), png = asset("RevPad256.png");
+    check(!png.empty() && Review::rasterPayload(icon) == png, "Missing full-size PNG from RevPad icon");
+    check(Review::rasterPayload(png) == png, "PNG payload was altered");
+    icon.resize(24);
+    check(Review::rasterPayload(icon) == icon, "Truncated icon directory accepted");
+    auto save = [&](int width) {
+        auto* img = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, 16);
+        gdk_pixbuf_fill(img, 0x3882c0cc);
+        check(gdk_pixbuf_save(img, (root / name).c_str(), "png", nullptr, nullptr), "Could not create test image");
+        g_object_unref(img);
+        std::ifstream in(root / name, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    git(root, {"init", "-q"});
+    auto original = save(24);
+    git(root, {"add", "."});
+    git(root, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "image"});
+    auto staged = save(32);
+    git(root, {"add", "."});
+    auto working = save(48);
+    Review::Session review(root, home / "review data");
+    check(Review::imageBytes(review, name, false, false) == original &&
+          Review::imageBytes(review, name, true, false) == working, "Working image comparison lost binary data");
+    review.select(Review::Mode::Staged);
+    check(Review::imageBytes(review, name, true, false) == staged, "Staged view displayed newer changes on disk");
+    review.saveCheckpoint(false);
+    review.select(Review::Mode::Checkpoint);
+    check(Review::imageBytes(review, name, false, false) == working, "Wrong image checkpoint");
+    fs::remove(root / name);
+    check(!Review::imageBytes(review, name, true, false), "Deleted image still had an after version");
+    std::ofstream(root / name, std::ios::binary);
+    auto empty = Review::imageBytes(review, name, true, false);
+    check(empty && empty->empty(), "Empty image was reported as missing");
+    check(!Review::imageBytes(review, "new.png", false, false), "New image should have no before version");
+    save(48);
+
+    auto* app = createRevPadApplication();
+    g_application_set_flags(G_APPLICATION(app), static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN | G_APPLICATION_NON_UNIQUE));
+    check(g_application_register(G_APPLICATION(app), nullptr, nullptr), "Could not register image fixture");
+    open(app, root);
+    auto* frame = gtk_application_get_active_window(app);
+    auto* book = GTK_NOTEBOOK(childOfType(GTK_WIDGET(frame), GTK_TYPE_NOTEBOOK));
+    auto pages = gtk_notebook_get_n_pages(book);
+    auto* tree = GTK_TREE_VIEW(childOfType(GTK_WIDGET(frame), GTK_TYPE_TREE_VIEW, "workspace-git-changes"));
+    waitFor([&] { return tree && gtk_widget_get_mapped(GTK_WIDGET(tree)) &&
+                          gtk_tree_model_iter_n_children(gtk_tree_view_get_model(tree), nullptr) == 1; },
+            "Image change did not appear in workspace");
+    struct Probe { GtkWindow* parent; bool passed = false; int ticks = 0; } probe{frame};
+    auto timer = g_timeout_add(25, +[](gpointer data) -> gboolean {
+        auto& probe = *static_cast<Probe*>(data);
+        auto* windows = gtk_window_list_toplevels();
+        GtkWidget* dialog = nullptr;
+        for (auto* item = windows; item; item = item->next)
+            if (g_str_equal(gtk_widget_get_name(GTK_WIDGET(item->data)), "image-comparison")) dialog = GTK_WIDGET(item->data);
+        g_list_free(windows);
+        if (!dialog) return G_SOURCE_CONTINUE;
+        auto dimensions = [&](const char* name) {
+            auto* label = childOfType(dialog, GTK_TYPE_LABEL, name);
+            return label ? std::string_view(gtk_label_get_text(GTK_LABEL(label))) : std::string_view{};
+        };
+        probe.passed = gtk_window_get_modal(GTK_WINDOW(dialog)) &&
+                       gtk_window_get_transient_for(GTK_WINDOW(dialog)) == probe.parent &&
+                       dimensions("before-details").starts_with("24 × 16 px") &&
+                       dimensions("after-details").starts_with("48 × 16 px");
+        if (!probe.passed && ++probe.ticks < 200) return G_SOURCE_CONTINUE;
+        gtk_window_close(GTK_WINDOW(dialog));
+        return G_SOURCE_REMOVE;
+    }, &probe);
+    auto* path = gtk_tree_path_new_first();
+    gtk_tree_view_row_activated(tree, path, gtk_tree_view_get_column(tree, 0));
+    gtk_tree_path_free(path);
+    if (g_main_context_find_source_by_id(nullptr, timer)) g_source_remove(timer);
+    check(probe.passed && gtk_notebook_get_n_pages(book) == pages, "Expected a modal image diff without an editor tab");
+    gtk_widget_destroy(GTK_WIDGET(frame));
+    g_object_unref(app);
+}
+
+void checkScheme(const fs::path& home, const fs::path& evaluator)
+{
+    using namespace Scheme;
+    const auto tools = home / "data/revpad/scheme";
+    check(tools == fs::path(g_get_user_data_dir()) / "revpad/scheme", "Expected an isolated Scheme tools directory");
+    Runtime runtime(tools);
+    if (!evaluator.empty() && evaluator != "install") runtime.choose(evaluator);
+    auto root = home / "scheme project";
+    fs::create_directories(root / "geometry");
+    const auto library = root / "geometry" / "points.sld";
+    std::string source = R"SCM((define-library (geometry points)
+  (export scale (rename factor multiplier))
+  (import (scheme base))
+  (begin
+    #| (define bogus #t) #| ( |# |#
+    #;(define ignored 8)
+    (define factor 2)
+    (define (scale x)
+      (* x factor))
+    (define-syntax twice (syntax-rules () ((_ x) (+ x x))))))
+)SCM";
+    std::ofstream(library) << source;
+    Source doc(source);
+    check(doc.issues.empty() && doc.declarations.size() == 6, "Library exports, macros, comments or declarations parsed incorrectly");
+    check(doc.declarations[4].signature == "(define (scale x))" && doc.declarations[4].range.last == 9,
+          "Procedure signature lost its source lines");
+    check(doc.references("factor").size() == 3 && doc.references("ignored").empty(), "Bad Scheme reference list");
+    check(Source("(display \"(quoted)\") #\\( #\\) '((define ignored #f))").declarations.empty(),
+          "Quoted Scheme data appeared as code");
+    check(!Source(std::string(2000, '(')).issues.empty() && !Source("(x]").issues.empty(),
+          "Unbounded nesting or mismatched parentheses accepted");
+    check(Source("(define (f n)\n").indentation(14, 4) == 2, "Incorrect procedure indentation");
+    auto file = root / "run.scm";
+    std::string code = "(import (scheme base) (scheme write) (geometry points))\n(display (scale 21))\n";
+    std::ofstream(file) << code;
+    Source script(code);
+    auto pos = code.find("scale");
+    auto span = script.expression(pos, pos);
+    check(span && code.substr(span->start, span->end - span->start) == "(scale 21)", "Wrong enclosing expression");
+    check(script.topLevel(pos)->start == code.find("(display"), "Run at caret did not select the outer form");
+    auto outer = script.expression(span->start, span->end, true);
+    check(outer && outer->start == code.find("(display"), "Wrong parent expression");
+    check(Source("#;#; (define x 1) (define y 2) (define z 3)").declarations.size() == 1, "Nested datum comment leaked code");
+    auto module = script.symbol(code.find("geometry"), true);
+    check(module == "(geometry points)" && search(root, file, script, module, Query::Definitions).size() == 1,
+          "Import did not resolve to the library");
+    check(search(root, file, script, "points", Query::Definitions).empty(), "Library was matched by suffix");
+    CompletionIndex index;
+    waitFor([&] { return index.get(root).contains("scale"); }, "Workspace completion missed a Scheme library");
+    check(Source("(scale ").hint(7, &index.get(root)) == "(define (scale x))", "No project signature help");
+    check(index.get({}).empty(), "Completion names leaked across workspaces");
+    auto hits = search(root, file, script, "scale", Query::Definitions);
+    check(hits.size() == 1 && hits.front().file == library && hits.front().line == 8, "Cross-file definition lookup failed");
+    check(search(root, file, script, "scale", Query::Callers).size() == 1, "Definition counted as a caller");
+
+    auto* app = createRevPadApplication();
+    g_application_set_flags(G_APPLICATION(app), static_cast<GApplicationFlags>(G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN));
+    check(g_application_register(G_APPLICATION(app), nullptr, nullptr), "Could not register Scheme fixture");
+    open(app, file);
+    auto* frame = gtk_application_get_active_window(app);
+    auto* book = GTK_NOTEBOOK(childOfType(GTK_WIDGET(frame), GTK_TYPE_NOTEBOOK));
+    auto sci = editor(book);
+    auto action = [frame](const char* command) {
+        check(g_action_group_get_action_enabled(G_ACTION_GROUP(frame), command), "Scheme command is disabled");
+        g_action_group_activate_action(G_ACTION_GROUP(frame), command, nullptr);
+    };
+    sci.GotoPos(pos);
+    action("scheme-expand");
+    check(sci.SelectionStart() == static_cast<Scintilla::Position>(span->start), "Scheme expansion did not select a form");
+    auto job = submission(sci, root, file, Operation::Evaluate, false);
+    check(job.line == 2 && job.source.ends_with("(scale 21)"), "Selection source positions lost");
+    waitFor([&] { return sci.IndicatorValueAt(delimiterIndicator, 0) != 0; }, "Scheme delimiters were not colored");
+    action("scheme-console");
+    auto* view = GTK_TEXT_VIEW(childOfType(GTK_WIDGET(frame), GTK_TYPE_TEXT_VIEW, "scheme-output"));
+    check(view != nullptr, "Missing Scheme console");
+    waitFor([&] { return gtk_widget_get_mapped(GTK_WIDGET(view)); }, "Scheme console was not displayed");
+    action("scheme-console");
+    check(!gtk_widget_get_mapped(GTK_WIDGET(view)), "Scheme console would not collapse");
+
+    auto* widget = scintilla_object_new();
+    g_object_ref_sink(widget);
+    Scintilla::ScintillaCall scratch;
+    auto* object = SCINTILLA_OBJECT(widget);
+    scratch.SetFnPtr(reinterpret_cast<Scintilla::FunctionDirect>(
+        scintilla_object_send_message(object, SCI_GETDIRECTSTATUSFUNCTION, 0, 0)),
+        scintilla_object_send_message(object, SCI_GETDIRECTPOINTER, 0, 0));
+    auto lookup = [](const fs::path&) { return std::pair<std::string,std::vector<std::string>>{}; };
+    auto changed = Review::changedSignatures({{"api.sld", "(export old (rename internal old-name)) (define (f x) x)",
+        "(export (rename internal new-name)) (define (f x y) (+ x y))"}}, scratch, lookup);
+    check(changed.size() == 3, "Missing Scheme export removal, rename or arity change");
+    auto callers = findCallers(root, {"scale"}, std::atomic_bool(false));
+    auto removed = Review::changedSignatures({{"api.sld", "(export (rename private-name scale))", ""}}, scratch, lookup, callers);
+    check(removed.size() == 2 && removed.back().label == "Caller of scale" && removed.back().line == 2 &&
+          removed.back().file == "run.scm", "Signature changes lost an affected call site");
+    Review::Session session;
+    session.root = root;
+    auto forms = Review::changedFunctions(session, {{"geometry/points.sld", {{9,9}}}}, scratch, lookup);
+    check(forms.size() == 2 && forms.back().line == 8, "Changed Scheme function and library were not reported");
+    g_object_unref(widget);
+    if (!evaluator.empty())
+    {
+        auto send = [&](Request r) {
+            runtime.submit(std::move(r));
+            std::optional<Response> response;
+            waitFor([&] { if (!response) response = runtime.poll(); return response.has_value(); }, "Scheme child did not respond", 95);
+            return *response;
+        };
+        if (evaluator == "install")
+        {
+            auto result = send({Operation::Install, root, {}, {}, 1, true});
+            if (!result.error.empty()) throw std::runtime_error(result.error);
+            check(runtime.available(), "Managed installation could not be found");
+        }
+        auto eval = [&](std::string value) { return send({Operation::Evaluate, root, file, std::move(value)}); };
+        auto result = eval("(define (add x) (+ x 1))");
+        if (!result.error.empty()) throw std::runtime_error(result.error);
+        check(eval("(add 41)").output == "42\n", "Scheme definitions did not persist");
+        check(send({Operation::Program, root, file, code}).output == "42", "Scheme import or result capture failed");
+        check(send({Operation::Evaluate, root, {}, "(bogus)"}).line == 0, "Console error linked to an unrelated tab");
+        auto problem = send({Operation::Evaluate, root, file, "\n  (bogus)", 8});
+        check(problem.line == 9 && problem.column == 4 && problem.file == file, "Incorrect diagnostic mapping");
+        check(eval("(add 1)").output == "2\n", "Diagnostic lost the session");
+        check(!send({Operation::Evaluate, home, file, "(add 1)"}).error.empty(), "Definitions crossed workspace boundaries");
+        auto simple = root / "small.scm";
+        std::ofstream(simple) << "(display 123)";
+        auto built = send({Operation::Compile, root, simple});
+        if (!built.error.empty()) throw std::runtime_error(built.error);
+        check(fs::file_size(built.generated) > 0, "F7 did not generate C");
+        std::ofstream(root / "test.scm") << "(display 42)";
+        check(send({Operation::Tests, root, simple}).output.find("1 test scripts passed") != std::string::npos, "Scheme tests failed");
+        runtime.reset(root);
+        check(!eval("(add 1)").error.empty(), "Reset left stale definitions");
+        runtime.submit({Operation::Evaluate, root, file, "(let loop () (loop))"});
+        runtime.cancel();
+        waitFor([&] { return !runtime.busy() || runtime.poll().has_value(); }, "Scheme stop hung");
+        check(eval("(+ 4 5)").output == "9\n", "Scheme restart after cancellation failed");
+        action("scheme-run");
+        waitFor([&] {
+            auto* log = gtk_text_view_get_buffer(view);
+            GtkTextIter a,b;
+            gtk_text_buffer_get_bounds(log, &a, &b);
+            auto* text = gtk_text_buffer_get_text(log, &a, &b, false);
+            bool printed = std::string_view(text).find("42") != std::string_view::npos;
+            g_free(text);
+            return printed;
+        }, "Scheme program did not print in the console");
+    }
+    gtk_widget_destroy(GTK_WIDGET(frame));
+    g_object_unref(app);
+}
 
 int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 2 && std::string_view(argv[1]) == "--images")
+        {
+            Fixture fixture;
+            if (!gtk_init_check(nullptr, nullptr)) return 77;
+            checkImages(fixture.home);
+            return 0;
+        }
+        if (argc >= 2 && std::string_view(argv[1]) == "--scheme")
+        {
+            Fixture fixture;
+            if (!gtk_init_check(nullptr, nullptr)) return 77;
+            checkScheme(fixture.home, argc > 2 ? argv[2] : "");
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--core")
         {
             checkCore();

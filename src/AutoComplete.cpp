@@ -22,6 +22,7 @@
 #include "DirFileEnum.h"
 #include "LexStyles.h"
 #include "MainWindow.h"
+#include "SchemeEditor.h"
 #include "OnOutOfScope.h"
 #include "SciLexer.h"
 #include "ScintillaWnd.h"
@@ -527,7 +528,8 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
 
     if (pos != m_editor->Scintilla().WordEndPosition(pos, TRUE))
         return; // don't auto complete if we're not at the end of a word
-    auto word        = m_editor->GetCurrentWord();
+    const bool scheme = m_main->IsSchemeDocument();
+    auto word = scheme ? Scheme::prefix(m_editor->Scintilla()) : m_editor->GetCurrentWord();
 
     // path completion: get the current line
     auto currentLine = CUnicodeUtils::StdGetUnicode(m_editor->GetCurrentLine());
@@ -734,6 +736,14 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
             std::lock_guard<std::recursive_mutex> lockGuard(m_mutex);
             auto                                  docID        = m_main->m_tabBar.GetCurrentTabId();
             auto                                  docAutoList  = m_docWordList[docID];
+            if (scheme)
+            {
+                auto source = Scheme::buffer(m_editor->Scintilla());
+                const Scheme::Source doc(source);
+                for (const auto& decl : doc.declarations)
+                    if (decl.name.find_first_of("() \r\n\t") == std::string::npos) docAutoList[decl.name] = AutoCompleteType::Code;
+                for (const auto& entry : m_main->SchemeNames()) docAutoList[entry.first] = AutoCompleteType::Code;
+            }
             auto                                  lang         = m_main->m_docManager.GetDocumentFromID(docID).GetLanguage();
             auto                                  langAutoList = m_langWordList[lang];
             const auto&                           snippetMap   = m_langSnippetList[lang];

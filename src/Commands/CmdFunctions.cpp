@@ -18,6 +18,7 @@
 #include "stdafx.h"
 #include "CmdFunctions.h"
 #include "../FunctionSignature.h"
+#include "../SchemeEditor.h"
 #include "PropertySet.h"
 #include "RevPad.h"
 #include "StringUtils.h"
@@ -92,7 +93,7 @@ HRESULT CCmdFunctions::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const
         {
             const auto& doc       = GetActiveDocument();
             const auto& funcRegex = CLexStyles::Instance().GetFunctionRegexForLang(doc.GetLanguage());
-            return UIInitPropertyFromBoolean(UI_PKEY_Enabled, !funcRegex.empty(), pPropVarNewValue);
+            return UIInitPropertyFromBoolean(UI_PKEY_Enabled, doc.GetLanguage() == "Scheme" || !funcRegex.empty(), pPropVarNewValue);
         }
         return UIInitPropertyFromBoolean(UI_PKEY_Enabled, false, pPropVarNewValue);
     }
@@ -139,10 +140,18 @@ void CCmdFunctions::PopulateFunctions(IUICollectionPtr& collection)
     auto* langData = CLexStyles::Instance().GetLanguageData(docLang);
     if (!langData)
         return;
-    if (langData->functionRegex.empty())
+    if (docLang != "Scheme" && langData->functionRegex.empty())
         return;
 
     std::vector<FunctionInfo> functions;
+    if (docLang == "Scheme")
+    {
+        auto text = Scheme::buffer(Scintilla());
+        const Scheme::Source scheme(text);
+        for (const auto& decl : scheme.declarations)
+            if (!decl.exported) functions.push_back({decl.range.line - 1, decl.name, decl.signature});
+    }
+    else
     {
         CScintillaWnd edit(g_hRes);
         if (!edit.InitScratch(g_hRes))

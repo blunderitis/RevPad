@@ -58,6 +58,7 @@ public:
     const GitStatusMap* gitMarks = nullptr;
     void UpdateGitLabels();
     void NavigateChangedFile(bool previous);
+    bool PreviewImage(std::wstring path);
     void ApplyWorkspaceMode(unsigned generation, bool changesOnly);
     bool HasExplicitWorkspace() const { return m_explicitWorkspace; }
     bool NeedsWorkspaceMode() const { return m_chooseView; }
@@ -111,6 +112,7 @@ private:
     unsigned                           m_workspaceGeneration = 0;
     bool                               m_trackDocuments = false;
     std::wstring                       m_path;
+    std::wstring                       m_imagePath, m_imageTab;
     int                                m_nBlockRefresh;
     bool                               m_bRootBusy;
     HTREEITEM                          m_activeItem;

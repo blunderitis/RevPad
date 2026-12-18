@@ -6,7 +6,13 @@ RevPad is especially suited to editing and reviewing **C, C++, Rust, Go, and Sch
 
 **Preferences.** Open Preferences from the compact toolbar or press Ctrl+Alt+Comma (Command+Option+Comma on macOS). Type part of a setting name and click its checkbox to change it. Changes are saved immediately.
 
-**Review changes.** Git markers in the workspace and tabs show which files changed. The editor highlights changes against HEAD by default, including unsaved edits. Use F9 and F10 to move between changes within the file without wrapping. Shift+F9 opens the next file in the workspace’s Git Changes list and Shift+F10 opens the previous one. Both wrap around and skip deleted files. Click a deletion marker to read the removed lines. Press F8 on a C/C++ file to explore incoming and outgoing include chains. Click a workspace path in the diagram to open it. [Watch the demo of Git change review, C++ definition lookup, and file dependencies](../RevPad-review.gif).
+**Review changes.** Git markers in the workspace and tabs show which files changed. The editor highlights changes against HEAD by default, including unsaved edits. Use F9 and F10 to move between changes within the file without wrapping. Shift+F9 opens the next file in the workspace’s Git Changes list and Shift+F10 opens the previous one. Both wrap around and skip deleted files except for images, which still have a before view. Click a deletion marker to read the removed lines. Press F8 on a C/C++ file to explore incoming and outgoing include chains. Click a workspace path in the diagram to open it. [Watch the demo of Git change review, C++ definition lookup, and file dependencies](../RevPad-review.gif).
+
+**Compare images.** Select a changed PNG, JPEG, GIF, BMP, TIFF or ICO in **Git Changes**. The modal shows the base image on the left and the working file on the right. In **Staged** mode the right panel shows the staged version. The two sides use the same scale. The checkerboard shows transparency. The labels include dimensions and file size.
+
+Press **Esc** or use the window’s close button to return to the editor. Shift+F9 and Shift+F10 continue through the file list. Preview availability depends on the platform’s image loaders. Multi-frame images use a still preview. SVG files open as text.
+
+![Two versions of an application icon in the image comparison dialog](image-comparison.png)
 
 **Review another round of edits.** Open a Git workspace and press **Ctrl+F8** or click the comparison and progress count above the file list. Choose the working tree against HEAD, the index against HEAD, the working tree against HEAD~1, the common ancestor with main, a specific commit or ref, or your last local checkpoint. The file list, navigation, gutter, Changed Functions, Signature Changes, and changed-line findings use that comparison. Previous commit, branch point, and specific ref resolve when you select them. Choose again to refresh the base. In staged mode the gutter maps staged lines into the open document, and analysis still runs on saved files.
 
@@ -66,9 +72,78 @@ Hover over the Git gutter beside a saved line for its author, date, commit, and 
 
 On Linux and macOS, use **Syntax Language** to correct a guess or select **Automatic** to restore detection. On Windows, choose a language from **Lexer**.
 
+## Scheme
+
+Open a `.scm` script or a `.sld` library. For a new tab, select **Scheme** in Syntax Language or Lexer. Use Command in place of Ctrl and Option in place of Alt on macOS.
+
+### Evaluate a change
+
+Paste the following into a Scheme tab and press **Ctrl+Shift+Enter**.
+
+```scheme
+(import (scheme base) (scheme write))
+
+(define (squared n)
+  (* n n))
+
+(define (sum-of-squares numbers)
+  (apply + (map squared numbers)))
+
+(define sample '(3 4 5))
+(display (map squared sample))
+(newline)
+
+(sum-of-squares sample)
+```
+
+The console shows `(9 16 25)` and `50`. Enter `(sum-of-squares '(5 12))` in the console to get `169`. Edit the procedure and press **Alt+Shift+F7** inside its body to replace the definition. Then repeat the call. The console accepts a form across multiple lines when a list is still open.
+
+![RevPad on Linux evaluating a Scheme document and then calling sum-of-squares with another list](scheme-console.png)
+
+### Choose the interpreter
+
+The first evaluation offers **Install**, **Use Existing** or **Cancel**. On Windows choose Yes to install or No to select an executable. Editing, navigation and Git review work offline without the tools.
+
+- **Install Plague Scheme** downloads the [editor-v1 package](https://github.com/mandala-dev/plague-scheme/releases/tag/editor-v1) for Windows x86, x64 or ARM64, Linux x64, or Apple Silicon. RevPad uses curl and tar, checks the archive against the SHA-256 digest built into the editor and installs both executables in its data directory under `scheme/editor-v1`. The Mac tools are ad hoc signed and have no Apple notarization.
+- **Choose Scheme Interpreter** selects an existing `pscm-eval` with `--editor` support. Keep the matching `pscm` beside it for F7. RevPad checks your selection, its managed tools and then PATH. Both commands are in the command palette under **Ctrl+Shift+P**.
+- A session keeps definitions for each workspace until you reset it, replace the interpreter or quit. Without an open folder, the script’s directory identifies the session. **Clear** erases the visible history. **Reset** forgets definitions. **Stop** interrupts execution and ends the interrupted evaluator session.
+- Run only code you trust. Scheme runs in a separate process with your account’s file permissions. Evaluation has a five-million-step budget, a 30-second timeout and a 1 MiB submission limit including source offsets. Standalone source files, libraries and includes use Plague Scheme’s 64 KiB file limit. Enter expressions in the console. Scheme `read` on standard input sees end of file.
+
+### Editor and review shortcuts
+
+| Shortcut | Action in a Scheme tab |
+| --- | --- |
+| Ctrl+Shift+F6 | Show or hide the console |
+| Ctrl+Enter | Evaluate the selection or enclosing expression in the workspace session |
+| Ctrl+Shift+Enter | Evaluate the entire buffer, including unsaved edits |
+| Alt+Enter | Show the result at the caret |
+| Alt+Shift+F7 | Evaluate the top-level form at the caret |
+| Ctrl+F6 | Run the buffer as a program in a fresh process. Use `display` or `write` for output |
+| F7 | Compile the saved file to C and open the generated file |
+| Shift+F7 | Run saved `tests/*.scm` scripts in name order, or `test.scm` if there are none. Stop on the first failure |
+| Ctrl+Alt+Up | Expand selection by one enclosing form |
+| Ctrl+Alt+[ and Ctrl+Alt+] | Move to the previous or next list |
+| F12 or F2 | Go to a definition or follow an imported library to its declaration |
+| Alt+F12 | Preview a signature or built-in help |
+| Shift+F12 | List references in the workspace |
+| Ctrl+Shift+F12 | Find potential callers of the name at the caret |
+| Ctrl+Alt+G | Check the current buffer for structural errors without running it |
+| Ctrl+F7 | List changed definitions, macros, libraries and exports |
+| Alt+Shift+F8 | Compare signatures and exports and jump to potential callers |
+
+Type a space after a procedure name to see its signature. Completion uses the current buffer and a background index of the workspace. Nested lists use alternating delimiter colors. RevPad skips quoted data and comments in name searches. The lookup is structural, so local bindings, macros and imports can make a same-name match refer to a different procedure.
+
+Press **F9** to jump to a change, **Alt+Shift+F7** to evaluate the surrounding definition and **Alt+Enter** on a call to check the result. For source errors, use the console’s line button to jump to the diagnostic. F7 generates C source only. Building a native executable from that source requires the Plague Scheme runtime and a C toolchain.
+
+### Find code affected by a signature change
+
+Open a Git workspace and press **Alt+Shift+F8**. In the example below, `scale` gained a required `factor` argument in `numbers.sld`. Choose **Caller of scale** to open the existing call in `plot.scm`. Check whether it still supplies the right number of arguments. The caller can be in an unchanged file. RevPad searches the saved workspace for these calls.
+
+![Signature Changes comparing scale before and after the edit, with a caller in plot.scm](scheme-review.png)
+
 ## Install
 
-On Windows x64, choose **RevPad-2.1-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
+On Windows x64, choose **RevPad-2.2-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
 
 ## Build
 

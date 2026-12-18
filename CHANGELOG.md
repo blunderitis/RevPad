@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## v2.2
+
+- Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.
+- Install [Plague Scheme](https://github.com/mandala-dev/plague-scheme/releases/tag/editor-v1) on demand or select an existing compatible interpreter. Press F7 to generate C or Shift+F7 to run Scheme tests.
+- Edit Scheme with automatic indentation, colored delimiters, structural selection, project completion, argument hints and library navigation.
+- Review changed Scheme definitions, macros, libraries and exports. Signature Changes lists potential callers of changed and removed names.
+- Open a changed image in Git Changes to compare the original on the left with the working or staged image on the right. The comparison respects the selected revision or checkpoint. Press Esc or click the window’s close button to dismiss it.
+- Fixed standalone Windows ARM64 builds by using the ribbon resources generated for ARM64.
+
+The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
+
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.2 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v2.2/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v2.2/tools/BuildLinuxReviewEngine.sh).
+
 ## v2.1
 
 - Reopen saved tabs on startup by default. Turn off **Reopen Saved Tabs on Startup** in Preferences to skip them while keeping workspace restoration and draft recovery.

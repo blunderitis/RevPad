@@ -10,6 +10,11 @@
 bool CCmdCodeReview::Execute()
 {
     namespace fs = std::filesystem;
+    if (HasActiveDocument() && GetActiveDocument().GetLanguage() == "Scheme")
+    {
+        m_pMainWindow->SchemeCommand(id);
+        return true;
+    }
     fs::path root = GetFileTreePath();
     const bool inferProject = root.empty();
     if (root.empty() && HasActiveDocument())

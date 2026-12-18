@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "ImageDiff.h"
 #include <algorithm>
 #include <charconv>
 #include <ctime>
@@ -497,27 +498,50 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
     return result;
 }
 
+// Keep the raw blob intact for binary comparisons, including embedded NULs.
+// A missing revision is different from an existing file containing zero bytes.
+static std::optional<std::string> revisionBytes(const Session& session, const fs::path& file,
+                                                 const Git& git, bool staged, size_t limit)
+{
+    if (!staged)
+    {
+        if (auto saved = session.snapshot.find(file); saved != session.snapshot.end())
+        {
+            if (saved->second == "-") return {};
+            return read(session.store / session.checkpoint / saved->second, limit);
+        }
+        if (session.ref == "-") return {};
+    }
+    const auto spec = pathFromUtf8((staged ? "" : session.ref) + ":./" + utf8(file));
+    auto size = git.run({"cat-file", "-s", spec});
+    if (size.code) return {};
+    const auto n = number(size.output);
+    if (n < 0 || static_cast<size_t>(n) > limit) throw std::length_error("Git blob too large.");
+    return git({"cat-file", "blob", spec});
+}
+
 std::pair<std::string, std::optional<std::string>> Session::texts(const fs::path& file, const std::atomic_bool& stop) const
 {
     if (!safe(file)) throw std::runtime_error("Choose a file in the active workspace.");
     Git git{root, stop};
-    auto blob = [&](const std::string& revision) -> std::string {
-        auto spec = pathFromUtf8(revision + ":./" + utf8(file));
-        auto size = git.run({"cat-file", "-s", spec});
-        if (size.code) return {};
-        const auto n = number(size.output);
-        if (n < 0 || n > static_cast<int>(GitOverlayMaxBytes)) throw std::length_error("Git blob too large.");
-        return git({"cat-file", "blob", spec});
-    };
     std::pair<std::string, std::optional<std::string>> result;
-    auto saved = snapshot.find(file);
-    if (saved != snapshot.end())
-    {
-        if (saved->second != "-") result.first = read(store / checkpoint / saved->second);
-    }
-    else if (ref != "-") result.first = blob(ref);
-    if (mode == Mode::Staged) result.second = blob("");
+    result.first = revisionBytes(*this, file, git, false, GitOverlayMaxBytes).value_or("");
+    if (mode == Mode::Staged) result.second = revisionBytes(*this, file, git, true, GitOverlayMaxBytes).value_or("");
     return result;
+}
+
+std::optional<std::string> imageBytes(const Session& session, const fs::path& file, bool after,
+                                      const std::atomic_bool& stop)
+{
+    if (!safe(file) || !isImage(file)) throw std::runtime_error("Choose a workspace image.");
+    constexpr size_t limit = 32 * 1024 * 1024;
+    if (!after || session.mode == Mode::Staged)
+        return revisionBytes(session, file, Git{session.root, stop}, after, limit);
+    const auto path = session.root / file;
+    const auto status = fs::symlink_status(path);
+    if (!fs::exists(status)) return {};
+    if (!fs::is_regular_file(status)) throw std::runtime_error("Not an image file.");
+    return read(path, limit);
 }
 
 std::vector<SignatureSource> Session::signatureSources(const std::atomic_bool& stop) const

@@ -30,8 +30,8 @@ extern void findReplaceFindFunction(void* mainWnd, const std::wstring& functionN
 
 static bool supportsNavigation(const CDocument& doc)
 {
-    return !doc.m_path.empty() && (doc.GetLanguage() == "C/C++" ||
-        LanguageServer::tool(doc.m_path) != LanguageServer::Tool::Clangd);
+    return doc.GetLanguage() == "Scheme" || (!doc.m_path.empty() && (doc.GetLanguage() == "C/C++" ||
+        LanguageServer::tool(doc.m_path) != LanguageServer::Tool::Clangd));
 }
 
 CCmdGotoSymbol::CCmdGotoSymbol(void* obj)
@@ -64,6 +64,13 @@ bool CCmdGotoSymbol::Lookup(SymbolAction action, sptr_t hoverPosition)
 {
     if (!HasActiveDocument() || !supportsNavigation(GetActiveDocument()))
         return false;
+    if (GetActiveDocument().GetLanguage() == "Scheme")
+    {
+        if (hoverPosition >= 0) return false;
+        m_pMainWindow->SchemeCommand(action == SymbolAction::References ? cmdClangReferences :
+                                      action == SymbolAction::Peek ? cmdPeekDefinition : cmdGotoSymbol);
+        return true;
+    }
     if (action == SymbolAction::Peek && hoverPosition < 0 && m_pMainWindow->DismissKeyboardDefinitionPreview())
         return true;
     if (m_pending.valid()) return true;

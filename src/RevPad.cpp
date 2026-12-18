@@ -672,7 +672,9 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
     auto& kb  = CKeyboardShortcutHandler::Instance();
     while (GetMessage(&msg, nullptr, 0, 0))
     {
-        if (kb.TranslateAccelerator(*mainWindow.get(), msg.message, msg.wParam, msg.lParam))
+        if (mainWindow->SchemeMessage(msg)) continue;
+        const bool scheme = (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && mainWindow->IsSchemeDocument();
+        if (kb.TranslateAccelerator(*mainWindow.get(), msg.message, msg.wParam, msg.lParam, scheme))
             continue;
         const bool commandKey = (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) &&
                                 msg.wParam != VK_SHIFT && msg.wParam != VK_CONTROL && msg.wParam != VK_MENU;

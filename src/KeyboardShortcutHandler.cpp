@@ -282,7 +282,7 @@ void CKeyboardShortcutHandler::Load(const CSimpleIni& ini)
     }
 }
 
-LRESULT CALLBACK CKeyboardShortcutHandler::TranslateAccelerator(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM /*lParam*/)
+LRESULT CALLBACK CKeyboardShortcutHandler::TranslateAccelerator(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM /*lParam*/, bool scheme)
 {
     switch (uMsg)
     {
@@ -293,6 +293,7 @@ LRESULT CALLBACK CKeyboardShortcutHandler::TranslateAccelerator(HWND hwnd, UINT 
             int  nonvirt  = MapVirtualKey(static_cast<UINT>(wParam), MAPVK_VK_TO_CHAR);
             for (auto accel = m_accelerators.crbegin(); accel != m_accelerators.crend(); ++accel)
             {
+                if (!scheme && accel->cmd >= cmdSchemeEvaluate && accel->cmd <= cmdSchemeCallers) continue;
                 // Slash is a shifted key on layouts such as German (Shift+7).
                 const bool slash = !accel->fVirt1 && accel->key1 == '/' && !accel->key2;
                 const SHORT slashKey = slash ? VkKeyScanW(L'/') : -1;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../SchemeSource.h"
 
 #include "ScannerPlatform.h"
 #include "../GitOverlay.h"
@@ -31,7 +32,7 @@ inline bool supportsSignatures(const fs::path& file)
     const auto ext = file.extension();
     return ext == ".c" || ext == ".C" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" ||
            ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx" || ext == ".ipp" ||
-           ext == ".rs" || ext == ".go";
+           ext == ".rs" || ext == ".go" || Scheme::isFile(file);
 }
 struct SignatureSource
 {

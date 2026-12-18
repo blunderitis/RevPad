@@ -125,7 +125,8 @@ inline std::string signatureName(const fs::path& file, const std::string& declar
 
 template<typename Lookup>
 std::vector<Function> changedSignatures(const std::vector<SignatureSource>& sources,
-                                       Scintilla::ScintillaCall& scratch, Lookup lookup)
+                                       Scintilla::ScintillaCall& scratch, Lookup lookup,
+                                       const Scheme::Callers& callers = {})
 {
     struct Signature { std::string text; int line; };
     using Groups = std::map<std::string, std::vector<Signature>>;
@@ -135,10 +136,17 @@ std::vector<Function> changedSignatures(const std::vector<SignatureSource>& sour
     {
         auto [definition, trim] = lookup(source.file);
         auto pattern = reviewPattern(source.file, std::move(definition), true);
-        if (pattern.empty()) continue;
+        if (pattern.empty() && !Scheme::isFile(source.file)) continue;
         auto collect = [&](const std::string& text) {
             Groups groups;
             if (text.empty()) return groups;
+            if (Scheme::isFile(source.file))
+            {
+                const Scheme::Source doc(text);
+                for (const auto& decl : doc.declarations)
+                    groups[(decl.exported ? "export " : "") + decl.name].push_back({decl.signature, decl.range.line});
+                return groups;
+            }
             ReviewLines lines(scratch, source.file, text);
             FunctionSignature::ForEach(scratch, pattern, {}, [&](auto pos, std::string name, std::string declaration) {
                 if (declaration.ends_with(';')) declaration.pop_back();
@@ -186,6 +194,23 @@ std::vector<Function> changedSignatures(const std::vector<SignatureSource>& sour
             for (const auto& signature : current)
                 result.push_back({source.file, signature.line, "Added   " + name, {}, signature.text});
     }
+    if (!callers.empty())
+    {
+        std::vector<Function> affected;
+        std::set<std::string> seen;
+        for (const auto& change : result)
+        {
+            if (change.before.empty() || !Scheme::isFile(change.file)) continue;
+            const Scheme::Source previous(change.before);
+            if (previous.declarations.empty()) continue;
+            const auto& decl = previous.declarations.front();
+            const auto& name = decl.alias.empty() ? decl.name : decl.alias;
+            if (auto match = callers.find(name); match != callers.end() && seen.insert(name).second)
+                for (const auto& [file, line] : match->second)
+                    affected.push_back({file, line, "Caller of " + name, change.before, change.after});
+        }
+        result.insert(result.end(), affected.begin(), affected.end());
+    }
     return result;
 }
 
@@ -201,11 +226,21 @@ std::vector<Function> changedFunctions(const Session& session, const Ranges& cha
         if (!fs::is_regular_file(fs::symlink_status(path)) || fs::file_size(path) > GitOverlayMaxBytes) continue;
         auto [pattern, trim] = lookup(path);
         pattern = reviewPattern(file, std::move(pattern), false);
-        if (pattern.empty()) continue;
+        if (pattern.empty() && !Scheme::isFile(file)) continue;
         std::ifstream input(path, std::ios::binary);
         std::string body{std::istreambuf_iterator<char>(input), {}};
         if (body.empty() || body.find('\0') != body.npos) continue;
         if (ranges.empty()) continue;
+        if (Scheme::isFile(file))
+        {
+            const Scheme::Source doc(body);
+            for (const auto& decl : doc.declarations)
+                if (std::any_of(ranges.begin(), ranges.end(), [&](const auto& range) {
+                        return range.first <= decl.range.last && range.second >= decl.range.line;
+                    }))
+                    result.push_back({file, decl.range.line, decl.signature, {}, {}});
+            continue;
+        }
         ReviewLines lines(scratch, file, body);
         FunctionSignature::ForEach(scratch, pattern, trim, [&](auto pos, std::string, std::string label) {
             auto first = lines.number(pos);

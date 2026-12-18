@@ -47,7 +47,7 @@ class CKeyboardShortcutHandler
 {
 public:
     static CKeyboardShortcutHandler&              Instance();
-    LRESULT CALLBACK                              TranslateAccelerator(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+    LRESULT CALLBACK                              TranslateAccelerator(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, bool scheme);
     std::wstring                                  GetShortCutStringForCommand(WORD cmd) const;
     std::wstring                                  GetTooltipTitleForCommand(WORD cmd) const;
     void                                          Reload();

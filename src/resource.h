@@ -393,6 +393,16 @@
 #define IDC_RESETSTYLE                  1136
 #define IDC_EXCLUDELABEL                1137
 #define IDC_EXCLUDEFOLDERS              1138
+#define IDD_IMAGE_DIFF                  4019
+#define IDD_SCHEME_CONSOLE              4010
+#define IDC_SCHEME_LOG                  4011
+#define IDC_SCHEME_INPUT                4012
+#define IDC_SCHEME_TITLE                4013
+#define IDC_SCHEME_GO                   4014
+#define IDC_SCHEME_STOP                 4015
+#define IDC_SCHEME_RESET                4016
+#define IDC_SCHEME_RUN                  4017
+#define IDC_SCHEME_CLEAR                4018
 #define IDD_REVIEW_TOOLS                4003
 #define IDD_REVIEW_TEXT                 4004
 #define IDD_SIGNATURE_CHANGES           4005

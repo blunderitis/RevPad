@@ -17,6 +17,7 @@
 
 #include "stdafx.h"
 #include "MainWindow.h"
+#include "SchemeEditor.h"
 #include "Review/Editor.h"
 #include "Review/Scanner.h"
 #include "RevPad.h"
@@ -259,6 +260,7 @@ constexpr int                 STATUSBAR_ZOOM                     = 11;
 constexpr char                URL_REG_EXPR[]                     = {"\\b[A-Za-z+]{3,9}://[A-Za-z0-9_\\-+~.:?&@=/%#,;{}()[\\]|*!\\\\]+\\b"};
 constexpr size_t              URL_REG_EXPR_LENGTH                = _countof(URL_REG_EXPR) - 1;
 
+constexpr int TIMER_SCHEME_COLOUR = 107;
 constexpr int                 TIMER_DRAFTS                       = 106;
 constexpr UINT                WM_TABWINDOWREADY                 = WM_APP + 21;
 constexpr int                 TIMER_GITSTATUS                    = 105;
@@ -1063,6 +1065,22 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
                 CCommandHandler::Instance().OnTimer(static_cast<UINT>(wParam));
             switch (wParam)
             {
+                case schemePollTimer:
+                    PollScheme();
+                    break;
+                case TIMER_SCHEME_COLOUR:
+                {
+                    KillTimer(*this, TIMER_SCHEME_COLOUR);
+                    auto& editor = m_editor.Scintilla();
+                    if (IsSchemeDocument())
+                    {
+                        auto text = Scheme::buffer(editor);
+                        Scheme::Source source(text);
+                        Scheme::colour(editor, &source, CTheme::Instance().IsDarkTheme());
+                        SchemeNames();
+                    }
+                    break;
+                }
                 case TIMER_DRAFTS:
                     for (auto it = m_pendingDrafts.begin(); it != m_pendingDrafts.end();)
                     {
@@ -1537,7 +1555,8 @@ LRESULT CMainWindow::HandleEditorEvents(const NMHDR& nmHdr, WPARAM wParam, LPARA
             HandleUpdateUI(scn);
             break;
         case SCN_CHARADDED:
-            HandleAutoIndent(scn);
+            if (IsSchemeDocument()) Scheme::typed(m_editor.Scintilla(), scn.ch, scn.ch == ' ' ? &SchemeNames() : nullptr);
+            else HandleAutoIndent(scn);
             break;
         case SCN_MODIFYATTEMPTRO:
             HandleWriteProtectedEdit();
@@ -1578,6 +1597,7 @@ LRESULT CMainWindow::HandleEditorEvents(const NMHDR& nmHdr, WPARAM wParam, LPARA
                 auto id = m_tabBar.GetCurrentTabId();
                 if (m_docManager.HasDocumentID(id))
                 {
+                    if (IsSchemeDocument()) SetTimer(*this, TIMER_SCHEME_COLOUR, 140, nullptr);
                     if (m_pendingDrafts.empty())
                         SetTimer(*this, TIMER_DRAFTS, 5000, nullptr);
                     m_pendingDrafts.insert(id);
@@ -1934,6 +1954,7 @@ void CMainWindow::HandleTreePath(const std::wstring& path, bool isDir, bool isDo
     }
     else
     {
+        if ((m_fileTree.ChangesOnly() || m_gitMarks.contains(path)) && m_fileTree.PreviewImage(path)) return;
         if (m_fileTree.ChangesOnly() && !PathFileExists(path.c_str())) return;
         bool         control   = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         unsigned int openFlags = OpenFlags::AddToMRU;
@@ -2127,6 +2148,19 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
     if (id != cmdNextGitChange && id != cmdPrevGitChange) DismissDeletedCodePreview();
     switch (id)
     {
+        case cmdSchemeConsole:
+        case cmdSchemeEvaluate:
+        case cmdSchemeDocument:
+        case cmdSchemeInline:
+        case cmdSchemeRun:
+        case cmdSchemeExpand:
+        case cmdSchemePrevious:
+        case cmdSchemeNext:
+        case cmdSchemeCallers:
+        case cmdSchemeInstall:
+        case cmdSchemeInterpreter:
+            SchemeCommand(id);
+            break;
         case cmdReviewTools:
         case cmdSaveCheckpoint:
         case cmdMarkReviewed:
@@ -2297,6 +2331,17 @@ bool CMainWindow::Initialize()
     CCommandHandler::Instance().AddCommand(cmdAbout);
     CCommandHandler::Instance().AddCommand(cmdOnlineHelp);
     CCommandHandler::Instance().AddCommand(cmdSettings);
+    CCommandHandler::Instance().AddCommand(cmdSchemeConsole);
+    CCommandHandler::Instance().AddCommand(cmdSchemeEvaluate);
+    CCommandHandler::Instance().AddCommand(cmdSchemeDocument);
+    CCommandHandler::Instance().AddCommand(cmdSchemeInline);
+    CCommandHandler::Instance().AddCommand(cmdSchemeRun);
+    CCommandHandler::Instance().AddCommand(cmdSchemeExpand);
+    CCommandHandler::Instance().AddCommand(cmdSchemePrevious);
+    CCommandHandler::Instance().AddCommand(cmdSchemeNext);
+    CCommandHandler::Instance().AddCommand(cmdSchemeCallers);
+    CCommandHandler::Instance().AddCommand(cmdSchemeInstall);
+    CCommandHandler::Instance().AddCommand(cmdSchemeInterpreter);
     CCommandHandler::Instance().AddCommand(cmdReviewTools);
     CCommandHandler::Instance().AddCommand(cmdSaveCheckpoint);
     CCommandHandler::Instance().AddCommand(cmdMarkReviewed);
@@ -2733,7 +2778,14 @@ void CMainWindow::ResizeChildWindows()
         DeferWindowPos(hDwp, m_tablistBtn, nullptr, mainWidth - (3 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_newTabBtn, nullptr, mainWidth - (2 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_closeTabBtn, nullptr, mainWidth - tabBtnWidth - btnMargin, rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
-        DeferWindowPos(hDwp, m_editor, nullptr, rect.left + treeWidth, rect.top + m_ribbonHeight + tbHeight, mainWidth - treeWidth, rect.bottom - (m_ribbonHeight + tbHeight) - m_statusBar.GetHeight(), flags);
+        const int room = max(0, rect.bottom - (m_ribbonHeight + tbHeight) - m_statusBar.GetHeight());
+        const int console = m_schemePanel && IsWindowVisible(m_schemePanel)
+                              ? min(room / 2, CDPIAware::Instance().Scale(*this, 215)) : 0;
+        if (console)
+            DeferWindowPos(hDwp, m_schemePanel, nullptr, rect.left + treeWidth,
+                           rect.bottom - m_statusBar.GetHeight() - console, mainWidth - treeWidth, console, flags);
+        DeferWindowPos(hDwp, m_editor, nullptr, rect.left + treeWidth, rect.top + m_ribbonHeight + tbHeight,
+                       mainWidth - treeWidth, room - console, flags);
         const int paneHeight = max(0, rect.bottom - m_ribbonHeight - m_statusBar.GetHeight());
         const int paneWidth = max(0, treeWidth - CDPIAware::Instance().Scale(*this, 5));
         const int rowHeight = static_cast<int>(TreeView_GetItemHeight(m_workspaceHeaders));
@@ -4502,6 +4554,7 @@ void CMainWindow::HandleTabChange(const NMHDR& /*nmhdr*/)
     ClearGitOverlay();
     m_editor.SetEOLType(toEolMode(doc.m_format));
     m_editor.SetupLexerForLang(doc.GetLanguage());
+    if (IsSchemeDocument()) SetTimer(*this, TIMER_SCHEME_COLOUR, 140, nullptr);
     m_editor.RestoreCurrentPos(doc.m_position);
     doc.m_position.m_undoData = {};
     m_editor.SetTabSettings(doc.m_tabSpace);

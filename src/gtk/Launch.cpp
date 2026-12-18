@@ -64,6 +64,8 @@ void populateLaunchMenu(GMenu* menu)
     g_menu_remove_all(menu);
     g_menu_append(menu, "Open File Manager", "win.launch-manager");
     g_menu_append(menu, "Open Terminal", "win.launch-terminal");
+    g_menu_append(menu, "Scheme Console", "win.scheme-console");
+    g_menu_append(menu, "Run Scheme Program", "win.scheme-run");
     auto commands = Preferences::get().launchCommands();
     for (size_t i = 0; i < commands.size(); ++i)
     {

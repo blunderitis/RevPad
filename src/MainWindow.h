@@ -24,6 +24,7 @@
 #include "Review/Session.h"
 #include "DeletedCodePreview.h"
 #include "DraftFile.h"
+#include "SchemeRuntime.h"
 #include <set>
 #include "DocumentManager.h"
 #include "ScintillaWnd.h"
@@ -105,6 +106,7 @@ public:
     void         ElevatedSave(const std::wstring& path, const std::wstring& savePath, long line);
     void         SetInsertionIndex(int index) { m_insertionIndex = index; }
     std::wstring GetNewTabName();
+    bool ShowImageDiff(const std::wstring& path);
     const Review::Session& ReviewSession() const { return m_review; }
     void         ShowFileTree(bool bShow);
     bool         IsFileTreeShown() const { return m_fileTreeVisible; }
@@ -117,6 +119,10 @@ public:
     void         AddAutoCompleteWords(const std::string& lang, const std::map<std::string, AutoCompleteType>& words);
     void         AddAutoCompleteWords(const DocID& docID, std::map<std::string, AutoCompleteType>&& words);
     void         AddAutoCompleteWords(const DocID& docID, const std::map<std::string, AutoCompleteType>& words);
+
+    bool IsSchemeDocument();
+    bool SchemeMessage(MSG& message);
+    void SchemeCommand(UINT id);
 
     // clang-format off
     // IUnknown
@@ -235,6 +241,17 @@ private:
     void ReviewCaption();
     void StartBlame(int line);
     void EndBlame();
+    static constexpr UINT_PTR schemePollTimer = 108;
+    HWND m_schemePanel{};
+    std::unique_ptr<Scheme::Runtime> m_scheme;
+    Scheme::Response m_schemeResult;
+    Scheme::CompletionIndex m_schemeIndex;
+    const Scheme::Names& SchemeNames();
+    std::filesystem::path m_schemeWorkspace;
+    std::string m_schemeInput;
+    void AppendScheme(const std::string& message);
+    void JumpScheme(const std::filesystem::path& path, int line, int column);
+    void PollScheme();
     Review::Session m_review;
     HWND m_reviewButton{}, m_markReviewedButton{};
     unsigned m_reviewVersion = 0, m_gitJobVersion = 0;

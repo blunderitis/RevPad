@@ -1,4 +1,5 @@
 #include "Completion.h"
+#include "../SchemeEditor.h"
 #include "Preferences.h"
 #include "Language.h"
 #include "SciLexer.h"
@@ -69,11 +70,12 @@ void Completion::setLanguage(std::string_view name)
     editor.AutoCSetMulti(Scintilla::MultiAutoComplete::Each);
 }
 
-void Completion::suggest(bool manual)
+void Completion::suggest(bool manual, const Scheme::Names* project)
 {
     if (!fields.empty() || !editor.SelectionEmpty())
         return;
     auto end = editor.CurrentPos(), start = editor.WordStartPosition(end, true);
+    if (language == "Scheme") start = end - static_cast<Scintilla::Position>(Scheme::prefix(editor).size());
     if (!manual && (!Preferences::get().flag("automatic-completion", true) || end - start < 3 || editor.AutoCActive()))
         return;
     auto prefix = editor.StringOfRange({start,end});
@@ -97,6 +99,16 @@ void Completion::suggest(bool manual)
             while (pos < text.size() && identifier(text[pos])) ++pos;
             add(std::string_view(text).substr(begin, pos - begin));
         }
+    }
+    if (language == "Scheme" && editor.Length() <= 1024 * 1024)
+    {
+        auto text = Scheme::buffer(editor);
+        const Scheme::Source doc(text);
+        for (const auto& decl : doc.declarations)
+            if (!decl.name.starts_with('(')) add(decl.name);
+        if (project)
+            for (auto i = project->lower_bound(prefix); i != project->end() && i->first.starts_with(prefix); ++i)
+                add(i->first);
     }
     if (manual) snippets = languageSnippets(language);
     offeredSnippets.clear();

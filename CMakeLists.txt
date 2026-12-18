@@ -131,13 +131,17 @@ add_library(revpad_app STATIC
     ${icon_outputs}
     src/gtk/Theme.cpp
     src/gtk/Appearance.cpp
+    src/gtk/SchemeConsole.cpp
     src/gtk/Application.cpp
+    src/SchemeRuntime.cpp
+    src/SchemeSource.cpp
     src/gtk/Launch.cpp
     src/gtk/Language.cpp
     src/gtk/GitCommand.cpp
     src/gtk/GitChanges.cpp
     src/gtk/WorkspaceGit.cpp
     src/gtk/Workspace.cpp
+    src/gtk/ImageDiff.cpp
     src/gtk/FolderSearch.cpp
     src/gtk/Functions.cpp
     src/gtk/RegexCapture.cpp
@@ -272,6 +276,10 @@ if(REVPAD_BUILD_TESTS)
     add_executable(revpad_gtk_regression tools/fixtures/LinuxEditorRegression.cpp)
     target_link_libraries(revpad_gtk_regression PRIVATE revpad_app lexilla)
     add_test(NAME editor_core COMMAND revpad_gtk_regression --core)
+    add_test(NAME image_comparison COMMAND revpad_gtk_regression --images)
+    set_tests_properties(image_comparison PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    add_test(NAME scheme_editor COMMAND revpad_gtk_regression --scheme)
+    set_tests_properties(scheme_editor PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
     add_test(NAME project_tools COMMAND revpad_gtk_regression --projects)
     set_tests_properties(project_tools PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     if(APPLE)

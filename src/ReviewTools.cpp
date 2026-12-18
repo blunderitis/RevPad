@@ -6,6 +6,10 @@
 #include "UnicodeUtils.h"
 #include "Theme.h"
 #include "Review/Editor.h"
+#include "SchemeEditor.h"
+#include "DPIAware.h"
+#include "AppUtils.h"
+#include <commdlg.h>
 #include "Review/Functions.h"
 #include "Review/Work.h"
 #include "Review/Scanner.h"
@@ -265,7 +269,8 @@ void CMainWindow::ReviewCommand(UINT id)
                     if (++it == m_gitMarks.end()) it = m_gitMarks.begin();
                     if (it == found) break;
                     if (it->second.folder || it->second.review.reviewed || !m_review.contains(it->first)) continue;
-                    if (OpenFile(it->first, OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) >= 0) break;
+                    if (m_fileTree.PreviewImage(it->first) ||
+                        OpenFile(it->first, OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) >= 0) break;
                 }
             }
         }
@@ -300,9 +305,9 @@ void CMainWindow::ReviewCommand(UINT id)
                 auto lang = styles.GetLanguageForPath(file.wstring());
                 return std::pair{styles.GetFunctionRegexForLang(lang), styles.GetFunctionRegexTrimForLang(lang)};
             };
-            auto functions = signatures ? Review::changedSignatures(work.sources, scratch.Scintilla(), lookup)
+            auto functions = signatures ? Review::changedSignatures(work.sources, scratch.Scintilla(), lookup, work.callers)
                                         : Review::changedFunctions(m_review, work.ranges, scratch.Scintilla(), lookup);
-            if (functions.empty()) throw std::runtime_error(signatures ? "No signature changes found in C/C++, Rust or Go."
+            if (functions.empty()) throw std::runtime_error(signatures ? "No signature changes found in C/C++, Rust, Go or Scheme."
                                                                        : "No changed functions found in saved files.");
             ReviewDialog dialog{signatures ? L"Signature Changes" : L"Changed Functions"};
             for (const auto& fn : functions)
@@ -313,6 +318,7 @@ void CMainWindow::ReviewCommand(UINT id)
             }
             if (!dialog.show(*this)) return;
             const auto& fn = functions[dialog.selected];
+            if (fn.line <= 0) return;
             if (OpenFile((m_review.root / fn.file).wstring(), OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) >= 0)
                 sci.GotoLine(fn.line - 1);
             return;
@@ -328,5 +334,310 @@ void CMainWindow::ReviewCommand(UINT id)
     catch (const std::exception& e)
     {
         MessageBoxW(*this, Wide(e.what()).c_str(), L"Review Tools", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+namespace
+{
+INT_PTR CALLBACK SchemePanelProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_INITDIALOG)
+    {
+        SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+        CTheme::Instance().SetThemeForDialog(dialog, CTheme::Instance().IsDarkTheme());
+        SendDlgItemMessageW(dialog, IDC_SCHEME_LOG, EM_SETLIMITTEXT, 3 * 1024 * 1024, 0);
+        SendDlgItemMessageW(dialog, IDC_SCHEME_INPUT, EM_SETCUEBANNER, TRUE,
+                            reinterpret_cast<LPARAM>(L"Evaluate Scheme - Enter to submit"));
+        EnableWindow(GetDlgItem(dialog, IDC_SCHEME_GO), FALSE);
+        EnableWindow(GetDlgItem(dialog, IDC_SCHEME_STOP), FALSE);
+        return TRUE;
+    }
+    auto* owner = reinterpret_cast<CMainWindow*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (!owner) return FALSE;
+    if (message == WM_SIZE)
+    {
+        const int width = LOWORD(lParam), height = HIWORD(lParam);
+        auto scale = [&](int pixels) { return CDPIAware::Instance().Scale(dialog, pixels); };
+        const int row = scale(26), gap = scale(3);
+        auto place = [&](int id, int x, int y, int w, int h) {
+            MoveWindow(GetDlgItem(dialog, id), x, y, (std::max)(w, 0), (std::max)(h, 0), TRUE);
+        };
+        int right = width;
+        for (int id : {IDCANCEL, IDC_SCHEME_CLEAR, IDC_SCHEME_RESET, IDC_SCHEME_STOP, IDC_SCHEME_RUN, IDC_SCHEME_GO})
+        {
+            int w = (std::min)(scale(id == IDC_SCHEME_GO ? 94 : 58), width / 6);
+            right -= w;
+            place(id, right, 0, w - gap, row);
+        }
+        place(IDC_SCHEME_TITLE, gap, gap, right - gap, row - gap);
+        place(IDC_SCHEME_LOG, 0, row + gap, width, height - 2 * (row + gap));
+        place(IDC_SCHEME_INPUT, 0, height - row, width - scale(84), row);
+        place(IDOK, width - scale(81), height - row, scale(81), row);
+        return TRUE;
+    }
+    if (message == WM_COMMAND && HIWORD(wParam) == BN_CLICKED)
+    {
+        owner->SchemeCommand(LOWORD(wParam));
+        return TRUE;
+    }
+    return FALSE;
+}
+}
+
+const Scheme::Names& CMainWindow::SchemeNames()
+{
+    std::filesystem::path folder = GetFileTreePath();
+    if (folder.empty() && IsSchemeDocument())
+        folder = std::filesystem::path(m_docManager.GetDocumentFromID(m_tabBar.GetCurrentTabId()).m_path).parent_path();
+    return m_schemeIndex.get(folder);
+}
+
+bool CMainWindow::IsSchemeDocument()
+{
+    auto id = m_tabBar.GetCurrentTabId();
+    return m_docManager.HasDocumentID(id) && m_docManager.GetDocumentFromID(id).GetLanguage() == "Scheme";
+}
+
+bool CMainWindow::SchemeMessage(MSG& message)
+{
+    if (!m_schemePanel || !IsWindowVisible(m_schemePanel) || !IsChild(m_schemePanel, message.hwnd)) return false;
+    if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN &&
+        message.hwnd == GetDlgItem(m_schemePanel, IDC_SCHEME_INPUT))
+    {
+        SchemeCommand(IDOK);
+        return true;
+    }
+    if (message.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) &&
+        message.wParam >= VK_F1 && message.wParam <= VK_F24) return false;
+    return IsDialogMessageW(m_schemePanel, &message) != FALSE;
+}
+
+void CMainWindow::AppendScheme(const std::string& message)
+{
+    if (message.empty()) return;
+    auto edit = GetDlgItem(m_schemePanel, IDC_SCHEME_LOG);
+    auto text = Wide(message);
+    std::wstring lines;
+    for (wchar_t ch : text)
+    {
+        if (ch == L'\n' && !lines.empty() && lines.back() != L'\r') lines += L'\r';
+        lines += ch ? ch : L' ';
+    }
+    if (lines.empty() || lines.back() != '\n') lines += L"\r\n";
+    if (GetWindowTextLengthW(edit) > 1024 * 1024) SetWindowTextW(edit, L"");
+    SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(-1), -1);
+    SendMessageW(edit, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(lines.c_str()));
+    SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+}
+
+void CMainWindow::JumpScheme(const std::filesystem::path& file, int line, int column)
+{
+    if (!file.empty() && OpenFile(file.wstring(), OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) < 0) return;
+    auto& sci = m_editor.Scintilla();
+    auto n = std::clamp<Scintilla::Line>(line - 1, 0, sci.LineCount() - 1);
+    sci.EnsureVisible(n);
+    sci.GotoPos((std::min)(sci.PositionFromLine(n) + (std::max)(0, column - 1), sci.LineEndPosition(n)));
+    SetFocus(m_editor);
+}
+
+void CMainWindow::PollScheme()
+{
+    if (!m_scheme) return;
+    auto response = m_scheme->poll();
+    if (!response) return;
+    KillTimer(*this, schemePollTimer);
+    m_schemeResult = std::move(*response);
+    auto& result = m_schemeResult;
+    EnableWindow(GetDlgItem(m_schemePanel, IDC_SCHEME_STOP), FALSE);
+    EnableWindow(GetDlgItem(m_schemePanel, IDC_SCHEME_GO), result.line > 0);
+    EnableWindow(GetDlgItem(m_schemePanel, IDC_SCHEME_INPUT), TRUE);
+    AppendScheme(result.output);
+    if (!result.error.empty())
+    {
+        if (!IsWindowVisible(m_schemePanel))
+        {
+            ShowWindow(m_schemePanel, SW_SHOWNOACTIVATE);
+            ResizeChildWindows();
+        }
+        AppendScheme(result.error);
+    }
+    else if (!result.generated.empty()) JumpScheme(result.generated, 1, 1);
+    else if (result.output.empty()) AppendScheme("OK");
+    if (result.inlineResult && IsSchemeDocument() &&
+        m_docManager.GetDocumentFromID(m_tabBar.GetCurrentTabId()).m_path == result.file.wstring())
+    {
+        auto tip = result.error.empty() ? result.output : result.error;
+        while (!tip.empty() && (tip.back() == '\n' || tip.back() == '\r')) tip.pop_back();
+        if (tip.empty()) tip = "OK";
+        auto& sci = m_editor.Scintilla();
+        sci.CallTipShow(sci.CurrentPos(), tip.substr(0, 1024).c_str());
+    }
+    if (result.file.empty() && IsWindowVisible(m_schemePanel)) SetFocus(GetDlgItem(m_schemePanel, IDC_SCHEME_INPUT));
+}
+
+void CMainWindow::SchemeCommand(UINT id)
+{
+    using namespace Scheme;
+    try
+    {
+        const bool scheme = IsSchemeDocument();
+        const auto doc = m_tabBar.GetCurrentTabId();
+        auto& sci = m_editor.Scintilla();
+        fs::path file;
+        if (scheme) file = m_docManager.GetDocumentFromID(doc).m_path;
+        fs::path root = GetFileTreePath();
+        if (root.empty()) root = file.parent_path();
+        if (id == cmdSchemePrevious || id == cmdSchemeNext || id == cmdSchemeExpand)
+        {
+            if (scheme) navigate(sci, id == cmdSchemePrevious ? "scheme-previous" :
+                                     id == cmdSchemeNext ? "scheme-next" : "scheme-expand");
+            return;
+        }
+        if (scheme && (id == cmdGotoSymbol || id == cmdClangReferences || id == cmdPeekDefinition ||
+                       id == cmdSchemeCallers || id == cmdCodeReview))
+        {
+            auto text = buffer(sci);
+            Source source(text);
+            if (id == cmdCodeReview)
+            {
+                ReviewDialog dialog{L"Scheme structure"};
+                for (auto& issue : source.issues)
+                    dialog.choices.push_back(L"Line " + std::to_wstring(issue.line) + L"    " + Wide(issue.message));
+                if (dialog.choices.empty()) MessageBoxW(*this, L"No structural Scheme errors found.", L"Scheme", MB_OK);
+                else if (dialog.show(*this)) JumpScheme(file, source.issues[dialog.selected].line, 1);
+                return;
+            }
+            auto name = source.symbol(sci.CurrentPos(), id == cmdGotoSymbol || id == cmdPeekDefinition);
+            if (name.empty()) throw std::runtime_error("Place the caret on a Scheme name.");
+            auto query = id == cmdClangReferences ? Query::References : id == cmdSchemeCallers ? Query::Callers : Query::Definitions;
+            auto matches = search(root, file, source, name, query);
+            if (query == Query::Definitions && (matches.empty() || id == cmdPeekDefinition))
+            {
+                auto hint = matches.empty() ? std::string(documentation(name)) : matches.front().label;
+                if (!hint.empty()) { sci.CallTipShow(sci.CurrentPos(), hint.c_str()); return; }
+            }
+            if (matches.empty()) throw std::runtime_error("No matching Scheme names found.");
+            ReviewDialog dialog{L"Scheme"};
+            for (const auto& match : matches)
+                dialog.choices.push_back(Wide(match.label) + L"    " + match.file.wstring() + L":" + std::to_wstring(match.line));
+            if ((matches.size() > 1 || query != Query::Definitions) && !dialog.show(*this)) return;
+            JumpScheme(matches[dialog.selected].file, matches[dialog.selected].line, 1);
+            return;
+        }
+        if (!m_scheme)
+        {
+            m_scheme = std::make_unique<Runtime>(fs::path(CAppUtils::GetDataPath()) / L"scheme");
+            m_schemePanel = CreateDialogParamW(g_hInst, MAKEINTRESOURCEW(IDD_SCHEME_CONSOLE), *this, SchemePanelProc,
+                                               reinterpret_cast<LPARAM>(this));
+            if (!m_schemePanel) { m_scheme.reset(); throw std::runtime_error("Cannot create the Scheme console."); }
+        }
+        if (id == IDCANCEL || (id == cmdSchemeConsole && IsWindowVisible(m_schemePanel)))
+        {
+            ShowWindow(m_schemePanel, SW_HIDE);
+            ResizeChildWindows();
+            SetFocus(m_editor);
+            return;
+        }
+        if (id == IDC_SCHEME_GO) { JumpScheme(m_schemeResult.file, m_schemeResult.line, m_schemeResult.column); return; }
+        if (id == IDC_SCHEME_STOP) { m_scheme->cancel(); return; }
+        if (id == IDC_SCHEME_CLEAR) { SetDlgItemTextW(m_schemePanel, IDC_SCHEME_LOG, L""); return; }
+        if (id == IDC_SCHEME_RESET)
+        {
+            m_scheme->reset(m_schemeWorkspace);
+            m_schemeInput.clear();
+            AppendScheme("Session reset.");
+            return;
+        }
+        if (m_schemeWorkspace != root)
+        {
+            m_schemeWorkspace = root;
+            SetDlgItemTextW(m_schemePanel, IDC_SCHEME_LOG, L"");
+            m_schemeInput.clear();
+        }
+        SetDlgItemTextW(m_schemePanel, IDC_SCHEME_TITLE, (L"Scheme   " + root.filename().wstring()).c_str());
+        if (id != cmdSchemeInline)
+        {
+            ShowWindow(m_schemePanel, SW_SHOWNOACTIVATE);
+            ResizeChildWindows();
+        }
+        auto entry = GetDlgItem(m_schemePanel, IDC_SCHEME_INPUT);
+        if (id == cmdSchemeConsole) { SetFocus(entry); return; }
+        if (m_scheme->busy()) throw std::runtime_error("Scheme is busy. Press Stop to cancel.");
+        Request job;
+        job.workspace = root;
+        if (id == IDOK)
+        {
+            std::wstring line(static_cast<size_t>(GetWindowTextLengthW(entry)) + 1, 0);
+            line.resize(GetWindowTextW(entry, line.data(), static_cast<int>(line.size())));
+            if (line.empty()) return;
+            job.source = m_schemeInput + CUnicodeUtils::StdGetUTF8(line);
+            Source input(job.source);
+            if (std::any_of(input.issues.begin(), input.issues.end(), [](const auto& issue) { return issue.message == "Unclosed list"; }))
+            {
+                if (job.source.size() > 1024 * 1024) throw std::runtime_error("Expression exceeds 1 MiB.");
+                m_schemeInput = job.source + "\n";
+                SetWindowTextW(entry, L"");
+                AppendScheme("... " + CUnicodeUtils::StdGetUTF8(line));
+                return;
+            }
+        }
+        else if (id == cmdSchemeInstall || id == cmdSchemeInterpreter) job.action = Operation::Install;
+        else
+        {
+            if (!scheme) throw std::runtime_error("Select a Scheme tab to use this command.");
+            auto op = id == cmdBuildProject ? Operation::Compile : id == cmdRunTests ? Operation::Tests :
+                      id == cmdSchemeInline ? Operation::Inline : id == cmdSchemeRun || id == IDC_SCHEME_RUN ?
+                      Operation::Program : Operation::Evaluate;
+            if ((op == Operation::Compile || op == Operation::Tests) &&
+                (file.empty() || m_docManager.GetDocumentFromID(doc).m_bIsDirty))
+                throw std::runtime_error("Save the Scheme file before compiling or running tests.");
+            job = submission(sci, root, file, op, id == cmdSchemeDocument || op == Operation::Program,
+                             id == cmdRunTestAtCaret);
+        }
+        if (!m_scheme->available() || job.action == Operation::Install)
+        {
+            auto message = L"Download Plague Scheme (" + Wide(Runtime::downloadSize()) +
+                           L") from mandala-dev/plague-scheme on GitHub?\n\nYes installs the tools for this user. "
+                           L"No lets you select an existing pscm-eval.exe. Run only trusted Scheme code.";
+            auto choice = id == cmdSchemeInterpreter || Runtime::package().empty() ? IDNO :
+                          MessageBoxW(*this, message.c_str(), L"Install Plague Scheme", MB_YESNOCANCEL | MB_ICONQUESTION);
+            if (choice == IDNO)
+            {
+                wchar_t path[MAX_PATH]{};
+                OPENFILENAMEW dialog{sizeof(dialog)};
+                dialog.hwndOwner = *this;
+                dialog.lpstrTitle = L"Choose pscm-eval.exe";
+                dialog.lpstrFile = path;
+                dialog.nMaxFile = MAX_PATH;
+                dialog.lpstrFilter = L"Plague Scheme\0pscm-eval.exe\0Executables\0*.exe\0";
+                dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+                if (!GetOpenFileNameW(&dialog)) return;
+                m_scheme->choose(path);
+                if (job.action == Operation::Install) { AppendScheme("Interpreter selected."); return; }
+            }
+            else if (choice == IDYES)
+            {
+                job.install = true;
+                AppendScheme("Downloading and verifying Plague Scheme...");
+            }
+            else return;
+        }
+        if (id == IDOK)
+        {
+            AppendScheme("> " + job.source);
+            SetWindowTextW(entry, L"");
+            m_schemeInput.clear();
+        }
+        else if (!file.empty()) AppendScheme("> " + utf8(file.filename()));
+        m_scheme->submit(std::move(job));
+        EnableWindow(entry, FALSE);
+        EnableWindow(GetDlgItem(m_schemePanel, IDC_SCHEME_STOP), TRUE);
+        EnableWindow(GetDlgItem(m_schemePanel, IDC_SCHEME_GO), FALSE);
+        SetTimer(*this, schemePollTimer, 40, nullptr);
+    }
+    catch (const std::exception& e)
+    {
+        if (m_schemePanel && IsWindowVisible(m_schemePanel)) AppendScheme(e.what());
+        else MessageBoxW(*this, Wide(e.what()).c_str(), L"Scheme", MB_OK | MB_ICONINFORMATION);
     }
 }

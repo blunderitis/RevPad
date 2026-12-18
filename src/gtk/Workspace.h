@@ -13,5 +13,6 @@ void applyWorkspaceReview(GtkWidget* pane);
 void markWorkspaceReviewed(GtkWidget* pane, const std::filesystem::path& path);
 void pollWorkspaceStatus(GtkWidget* pane);
 void refreshWorkspaceStatus(GtkWidget* pane);
+void clearWorkspaceImageCursor(GtkWidget* pane);
 void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous);
 void revealWorkspaceFile(GtkWidget* pane, GFile* file);

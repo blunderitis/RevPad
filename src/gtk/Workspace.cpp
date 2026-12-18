@@ -1,4 +1,6 @@
 #include "Workspace.h"
+#include "ImageDiff.h"
+#include "../Review/ImageDiff.h"
 #include "../ChangedFileNavigation.h"
 #include "Preferences.h"
 #include "WorkspaceGit.h"
@@ -39,6 +41,7 @@ struct Workspace
     OpenWorkspaceFile open;
     GFile* root{};
     GFile* reveal{};
+    GFile* imageCursor{};
     GCancellable* cancel{g_cancellable_new()};
     GCancellable* gitCancel{};
     WorkspaceStatus marks;
@@ -76,6 +79,7 @@ struct Workspace
         g_object_unref(cancel);
         g_clear_object(&root);
         g_clear_object(&reveal);
+        g_clear_object(&imageCursor);
     }
 };
 
@@ -439,6 +443,27 @@ void expand(GtkTreeView* tree, GtkTreeIter* iter, GtkTreePath* path, gpointer da
     g_clear_object(&folder);
 }
 
+bool reviewImage(const Workspace& state, GFile* file)
+{
+    const auto* path = g_file_peek_path(file);
+    return path && Review::isImage(path) && state.session.contains(path) && state.marks.contains(path);
+}
+
+void openEntry(Workspace& state, GFile* file)
+{
+    if (reviewImage(state, file))
+    {
+        g_set_object(&state.imageCursor, file);
+        auto* parent = GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(state.changes)));
+        showImageDiff(parent, state.session, g_file_peek_path(file));
+    }
+    else
+    {
+        g_clear_object(&state.imageCursor);
+        state.open(state.app, file);
+    }
+}
+
 void activate(GtkTreeView* tree, GtkTreePath* path, GtkTreeViewColumn*, gpointer data)
 {
     auto& workspace = *static_cast<Workspace*>(data);
@@ -455,8 +480,8 @@ void activate(GtkTreeView* tree, GtkTreePath* path, GtkTreeViewColumn*, gpointer
         else
             gtk_tree_view_expand_row(tree, path, FALSE);
     }
-    else if (file && (tree != workspace.changes || g_file_query_exists(file, nullptr)))
-        workspace.open(workspace.app, file);
+    else if (file && (tree != workspace.changes || reviewImage(workspace, file) || g_file_query_exists(file, nullptr)))
+        openEntry(workspace, file);
     g_clear_object(&file);
 }
 
@@ -622,6 +647,7 @@ void resetFolder(GtkWidget* pane, Workspace& state, GFile* directory)
     state.marks.clear();
     state.statusReady = state.statusAvailable = state.chooseModeOnOpen = false;
     g_clear_object(&state.reveal);
+    g_clear_object(&state.imageCursor);
     g_set_object(&state.root, directory);
     auto* local = directory ? g_file_get_path(directory) : nullptr;
     state.session = local ? Review::Session(local, std::filesystem::path(g_get_user_config_dir()) / "revpad") : Review::Session{};
@@ -864,7 +890,7 @@ void markWorkspaceReviewed(GtkWidget* pane, const std::filesystem::path& path)
     if (!next.empty())
     {
         auto* file = g_file_new_for_path(next.c_str());
-        state.open(state.app, file);
+        openEntry(state, file);
         g_object_unref(file);
     }
 }
@@ -883,6 +909,12 @@ void refreshWorkspaceStatus(GtkWidget* pane)
 }
 
 
+void clearWorkspaceImageCursor(GtkWidget* pane)
+{
+    auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+    g_clear_object(&state.imageCursor);
+}
+
 void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous)
 {
     auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
@@ -893,7 +925,7 @@ void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous)
         GFile* current;
         std::vector<GtkTreeIter> rows;
         size_t index = static_cast<size_t>(-1);
-    } files{current, {}};
+    } files{state.imageCursor ? state.imageCursor : current, {}};
     gtk_tree_model_foreach(model, +[](GtkTreeModel* model, GtkTreePath*, GtkTreeIter* iter, gpointer data) -> gboolean {
         auto& files = *static_cast<FileRows*>(data);
         GFile* file = nullptr;
@@ -909,7 +941,8 @@ void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous)
     openAdjacentChangedFile(files.rows.size(), files.index, previous, [&](size_t i) {
         GFile* file = nullptr;
         gtk_tree_model_get(model, &files.rows[i], File, &file, -1);
-        bool openable = g_file_query_file_type(file, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_REGULAR;
+        bool openable = reviewImage(state, file) ||
+                        g_file_query_file_type(file, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_REGULAR;
         if (openable)
         {
             auto* path = gtk_tree_model_get_path(model, &files.rows[i]);
@@ -917,7 +950,7 @@ void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous)
             gtk_tree_view_set_cursor(state.changes, path, nullptr, FALSE);
             gtk_tree_view_scroll_to_cell(state.changes, path, nullptr, FALSE, 0, 0);
             gtk_tree_path_free(path);
-            state.open(state.app, file);
+            openEntry(state, file);
         }
         g_object_unref(file);
         return openable;

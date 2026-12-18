@@ -8,7 +8,8 @@ RevPad is a lightweight editor for editing and reviewing **C, C++, Rust, Go, and
 **[Download RevPad for Windows, Linux, or Apple Silicon Macs](https://github.com/mandala-dev/RevPad/releases/latest)**
 
 - **Read the patch in context.** Step between changed lines, click a deletion marker to see what was removed, and edit the surrounding code. The diff updates as you type.
-- **Edit Scheme.** Open a `.scm` script, a `.sld` library, or an extensionless script. RevPad recognizes Scheme forms and interpreter lines, highlights the code in a dedicated dark palette, and shows the diff alongside your edits.
+- **Compare images.** Open a changed image in Git Changes to see both versions at the same scale, including transparency, dimensions and file sizes. [View an example](docs/image-comparison.png).
+- **Work with Scheme.** Press Ctrl+Enter to evaluate a selection or the expression at the caret in the workspace console. RevPad can install [Plague Scheme](https://github.com/mandala-dev/plague-scheme) on demand. [See the console, shortcuts and review workflow](docs/guide.md#scheme).
 - **Review another round of edits.** Save a local checkpoint, compare again after the next commit, mark files reviewed, and copy your line notes as Markdown. Open **Review Tools** with Ctrl+F8.
 - **Check a change against its callers.** Compare function signatures side by side with Alt+Shift+F8. Use Shift+F12 to find references in C/C++, Rust, or Go with clangd, rust-analyzer, or gopls.
 - **Check the code you touched.** Code Review checks C/C++ with Cppcheck, Rust with Cargo Clippy, and Go with `go vet`. Start with findings on changed lines, or show the whole workspace.
@@ -16,7 +17,7 @@ RevPad is a lightweight editor for editing and reviewing **C, C++, Rust, Go, and
 
 RevPad reopens your saved tabs on startup by default. To turn this off, clear **Reopen Saved Tabs on Startup** in Preferences. Unsaved draft recovery is separate.
 
-See the [review guide](https://mandala-dev.github.io/revpad/docs/) for a walkthrough and the [v2.1 changelog](CHANGELOG.md#v21) for the full list of changes.
+See the [review guide](https://mandala-dev.github.io/revpad/docs/) for a walkthrough and the [v2.2 changelog](CHANGELOG.md#v22) for the full list of changes.
 
 ![RevPad stepping through a Git diff, previewing a C++ definition, and exploring header dependencies](RevPad-review.gif)
 
