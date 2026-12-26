@@ -97,9 +97,11 @@ bool CCmdGotoSymbol::Lookup(SymbolAction action, sptr_t hoverPosition)
             (tool == LanguageServer::Tool::Clangd || LanguageServer::contains(root, other.m_path)))
             documents.push_back({other.m_path, GetBufferText(id)});
     }
+    // Lookups run one at a time. Do not let a passing hover hold up a command while the project loads.
+    const std::chrono::milliseconds loadingLimit = m_hover ? std::chrono::seconds(0) : ClangProtocol::requestTimeout;
     m_started = GetTickCount64();
-    m_pending = std::async(std::launch::async, [this, root, documents = std::move(documents), line, column, action] {
-        auto locations = m_navigation.Lookup(root, documents, static_cast<int>(line), static_cast<int>(column), action == SymbolAction::References);
+    m_pending = std::async(std::launch::async, [this, root, documents = std::move(documents), line, column, action, loadingLimit] {
+        auto locations = m_navigation.Lookup(root, documents, static_cast<int>(line), static_cast<int>(column), action == SymbolAction::References, loadingLimit);
         if (action == SymbolAction::Peek && !locations.empty())
         {
             auto& target = locations.front();
@@ -231,6 +233,15 @@ void CCmdGotoSymbol::OnTimer(UINT id)
             GotoLine(target.line);
             Scintilla().GotoPos(pos);
         }
+    }
+    catch (const LanguageServer::StillLoading& e)
+    {
+        // A name search could open an unrelated function, so ask the user to retry instead.
+        if (!relevant || m_hover) return;
+        if (m_action == SymbolAction::Peek)
+            m_pMainWindow->ShowDefinitionPreview(m_position, e.what(), false);
+        else
+            MessageBoxW(GetHwnd(), CUnicodeUtils::StdGetUnicode(e.what()).c_str(), L"RevPad - Symbol Lookup", MB_OK | MB_ICONINFORMATION);
     }
     catch (const std::exception& e)
     {

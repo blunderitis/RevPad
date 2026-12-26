@@ -55,7 +55,7 @@ Hover over the Git gutter beside a saved line for its author, date, commit, and 
 | Language | Server | Project setup |
 | --- | --- | --- |
 | C/C++ | [clangd](https://clangd.llvm.org/) | Provide `compile_commands.json` and SDK headers. Ctrl+hover also previews a definition. |
-| Rust | [rust-analyzer](https://rust-analyzer.github.io/book/installation.html) | Open a Cargo project. The first lookup can take a moment while Cargo metadata loads. RevPad disables build scripts and procedural macros during navigation, so generated code may be missing. |
+| Rust | [rust-analyzer](https://rust-analyzer.github.io/book/installation.html) | Open a Cargo project. Lookups wait up to 30 seconds while rust-analyzer loads the project. If it needs longer, RevPad says so and loading continues, so you can try again. RevPad disables build scripts and procedural macros during navigation, so generated code may be missing. |
 | Go | [gopls](https://go.dev/gopls/) | Open a module with `go.mod` or a workspace with `go.work`. |
 
 **Reopen saved tabs.** By default, RevPad reopens files from your previous session and selects the tab you were using. Files that no longer exist are skipped. To disable this, open **Preferences**, search for **Reopen Saved Tabs on Startup**, and clear the checkbox. You can still use **Other > Load Last Session**. Workspace restoration and draft recovery are independent of this setting.

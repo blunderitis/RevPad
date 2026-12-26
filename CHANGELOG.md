@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rust symbol lookups wait whenever rust-analyzer is loading or reloading the project. If loading takes longer than 30 seconds, RevPad tells you to try again instead of reporting that nothing was found.
+
 - On Windows, review checkpoints, notes and progress work when RevPad’s data folder has a long path, such as a portable copy inside nested folders.
 
 - Path completion on Windows works after a full-width space.
