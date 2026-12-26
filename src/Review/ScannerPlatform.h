@@ -35,6 +35,8 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
 bool skipDirectory(const fs::path& path);
 bool samePath(const fs::path& left, const fs::path& right);
 void makeWritable(const fs::path& path);
+// Return a form of the path that file operations accept beyond the usual Windows limit.
+fs::path longPath(const fs::path& path);
 std::string fingerprint(const std::string& value);
 std::wstring displayPath(const fs::path& path);
 }
