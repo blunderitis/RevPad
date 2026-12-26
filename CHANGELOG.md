@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, review checkpoints, notes and progress work when RevPad’s data folder has a long path, such as a portable copy inside nested folders.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.

@@ -112,9 +112,10 @@ void countChanges(Change& item, const std::string& base, const std::string& byte
     }
 }
 
+// Session::store stays in its ordinary form for comparison with workspace paths.
 fs::path progressFile(const Session& session, const fs::path& file)
 {
-    return session.store / "reviewed" / fingerprint(session.ref + "/" + session.checkpoint +
+    return longPath(session.store) / "reviewed" / fingerprint(session.ref + "/" + session.checkpoint +
         (session.mode == Mode::Staged ? "/index/" : "/work/") + utf8(file));
 }
 
@@ -167,10 +168,11 @@ void Session::select(Mode comparison, const std::string& revision)
     next.ref = "HEAD";
     if (comparison == Mode::Checkpoint)
     {
-        std::ifstream saved(store / "checkpoint");
+        const auto data = longPath(store);
+        std::ifstream saved(data / "checkpoint");
         if (!(saved >> next.checkpoint) || !hash(next.checkpoint))
             throw std::runtime_error("Save a review checkpoint first.");
-        std::ifstream index(store / next.checkpoint / "files");
+        std::ifstream index(data / next.checkpoint / "files");
         if (!(index >> next.ref) || (!hash(next.ref) && next.ref != "-"))
             throw std::runtime_error("Cannot read checkpoint.");
         std::string path, id;
@@ -225,7 +227,8 @@ void Session::saveCheckpoint(const std::atomic_bool& stop)
         }
     };
     const auto files = current.changes(stop, false);
-    const auto staging = store / ("pending-" + fingerprint(utf8(TempDirectory{}.path)).substr(0, 16));
+    const auto data = longPath(store);
+    const auto staging = data / ("pending-" + fingerprint(utf8(TempDirectory{}.path)).substr(0, 16));
     if (!fs::create_directories(staging)) throw std::runtime_error("Cannot create review checkpoint.");
     Pending cleanup{staging};
 #ifndef _WIN32
@@ -251,15 +254,15 @@ void Session::saveCheckpoint(const std::atomic_bool& stop)
     const auto name = fingerprint(index.str());
     write(staging / "files", index.str());
     if (stop) throw std::runtime_error("Cancelled");
-    if (!fs::exists(store / name)) fs::rename(staging, store / name);
+    if (!fs::exists(data / name)) fs::rename(staging, data / name);
     std::string old;
-    std::ifstream(store / "checkpoint") >> old;
-    write(store / "checkpoint", name);
+    std::ifstream(data / "checkpoint") >> old;
+    write(data / "checkpoint", name);
     select(Mode::Checkpoint);
     if (hash(old) && old != name)
     {
         std::error_code ec;
-        fs::remove_all(store / old, ec);
+        fs::remove_all(data / old, ec);
     }
 }
 
@@ -457,6 +460,7 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
     }
     // A checkpoint is a commit plus just the files which differed from it.
     // Revisit even paths which have since been restored to the commit.
+    const auto saved = longPath(store) / checkpoint;
     for (const auto& [file, id] : snapshot)
     {
         if (stop) throw std::runtime_error("Cancelled");
@@ -471,12 +475,12 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
         item.version = id;
         item.kind = id == "-" ? 'A' : version == "-" ? 'D' : 'M';
         item.added = item.removed = 0;
-        if ((id != "-" && fs::file_size(store / checkpoint / id) > GitOverlayMaxBytes) ||
+        if ((id != "-" && fs::file_size(saved / id) > GitOverlayMaxBytes) ||
             (version != "-" && fs::file_size(path) > GitOverlayMaxBytes))
             item.added = item.removed = -1;
         else
         {
-            auto base = id == "-" ? "" : read(store / checkpoint / id);
+            auto base = id == "-" ? "" : read(saved / id);
             auto now = version == "-" ? "" : read(path);
             countChanges(item, base, now, stop);
         }
@@ -488,10 +492,10 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
         {
             if (stop) throw std::runtime_error("Cancelled");
             item.version = fingerprint(item.version + (staged ? "" : fileVersion(root / file)));
-            std::string saved;
-            if (std::ifstream(progressFile(*this, file)) >> saved)
+            std::string version;
+            if (std::ifstream(progressFile(*this, file)) >> version)
             {
-                item.reviewed = saved == item.version;
+                item.reviewed = version == item.version;
                 item.outdated = !item.reviewed;
             }
         }
@@ -508,7 +512,7 @@ static std::optional<std::string> revisionBytes(const Session& session, const fs
         if (auto saved = session.snapshot.find(file); saved != session.snapshot.end())
         {
             if (saved->second == "-") return {};
-            return read(session.store / session.checkpoint / saved->second, limit);
+            return read(longPath(session.store) / session.checkpoint / saved->second, limit);
         }
         if (session.ref == "-") return {};
     }
@@ -594,7 +598,7 @@ void Session::mark(const fs::path& file, const Change& change, bool reviewed) co
 Notes Session::notes() const
 {
     Notes result;
-    std::ifstream input(store / "notes", std::ios::binary);
+    std::ifstream input(longPath(store) / "notes", std::ios::binary);
     std::string name, text;
     int line;
     while (input >> std::quoted(name) >> line >> std::quoted(text))
@@ -610,7 +614,7 @@ static void saveNotes(const fs::path& store, const Notes& all)
     std::ostringstream data;
     for (const auto& [key, body] : all)
         data << std::quoted(utf8(key.first)) << ' ' << key.second << ' ' << std::quoted(body) << '\n';
-    write(store / "notes", data.str());
+    write(longPath(store) / "notes", data.str());
 }
 
 void Session::moveNotes(const fs::path& file, const std::map<int, std::string>& positions) const
