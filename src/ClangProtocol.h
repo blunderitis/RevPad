@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -27,27 +28,64 @@ inline Tool tool(const std::filesystem::path& file)
     return Tool::Clangd;
 }
 
-// rust-analyzer answers requests before Cargo metadata is ready. Allow
-// the first empty result to be retried once the server reports readiness.
+// The server is healthy but has not finished loading the project. Keep it
+// running: restarting it would discard the progress made so far.
+struct StillLoading : std::runtime_error
+{
+    StillLoading() : std::runtime_error("rust-analyzer is still loading this project. Try again shortly.") {}
+};
+
+// rust-analyzer returns empty results until the project is loaded, and again
+// while it reloads a changed project. Use its status notifications to tell
+// these from a symbol that has no results.
 struct Startup
 {
+    // The connection's mutex guards these fields.
     bool notified = false;
-    bool indexed = false;
+    bool quiescent = false;
+    bool silent = false;
 
-    void status(bool quiescent)
+    void status(bool idle)
     {
         notified = true;
-        indexed |= quiescent;
+        quiescent = idle;
     }
 
-    bool wait(std::mutex& mutex, std::condition_variable& ready, const bool& closed)
+    // Call without holding the mutex. The limit applies to loading, not to the requests.
+    template<class Request, class Empty>
+    auto lookup(std::mutex& mutex, std::condition_variable& ready, const bool& closed,
+                std::chrono::milliseconds limit, Request request, Empty empty)
     {
-        std::unique_lock lock(mutex);
-        // Older servers can ignore the optional status capability.
-        ready.wait_for(lock, std::chrono::seconds(1), [&] { return closed || notified; });
-        if (notified && !indexed)
-            ready.wait_for(lock, ClangProtocol::requestTimeout, [&] { return closed || indexed; });
-        return !closed && indexed;
+        std::optional<std::chrono::steady_clock::time_point> deadline;
+        for (;;)
+        {
+            bool loaded;
+            {
+                std::lock_guard lock(mutex);
+                loaded = quiescent;
+            }
+            auto result = request();
+            if (!empty(result))
+                return result;
+            std::unique_lock lock(mutex);
+            if (!notified && !silent)
+            {
+                // Older servers can ignore the optional status capability.
+                ready.wait_for(lock, std::chrono::seconds(1), [&] { return closed || notified; });
+                silent = !notified;
+            }
+            // Loading can finish between the reply and this check, so trust an
+            // empty result only if the server was also ready when asked.
+            if (!notified || (loaded && quiescent))
+                return result;
+            if (!deadline)
+                deadline = std::chrono::steady_clock::now() + limit;
+            ready.wait_until(lock, *deadline, [&] { return closed || quiescent; });
+            if (closed)
+                throw std::runtime_error("rust-analyzer disconnected.");
+            if (!quiescent)
+                throw StillLoading();
+        }
     }
 };
 
