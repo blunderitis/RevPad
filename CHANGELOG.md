@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, review checkpoints, notes and progress work when RevPad’s data folder has a long path, such as a portable copy inside nested folders.
+
 - Path completion on Windows works after a full-width space.
 
 - The list of related files on Windows keeps user and system includes in order and no longer repeats an include.

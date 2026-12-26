@@ -158,5 +158,13 @@ fs::path findTool(const std::string& name)
 bool skipDirectory(const fs::path& path) { return GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT; }
 bool samePath(const fs::path& left, const fs::path& right) { return _wcsicmp(left.c_str(), right.c_str()) == 0; }
 void makeWritable(const fs::path& path) { SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL); }
+fs::path longPath(const fs::path& path)
+{
+    if (path.empty() || path.native().starts_with(LR"(\\?\)") || path.native().starts_with(LR"(\\.\)")) return path;
+    // Windows does not normalize a path that has this prefix.
+    auto full = fs::absolute(path).lexically_normal().make_preferred().native();
+    if (full.starts_with(LR"(\\)")) return LR"(\\?\UNC\)" + full.substr(2);
+    return LR"(\\?\)" + full;
+}
 std::wstring displayPath(const fs::path& path) { return path.generic_wstring(); }
 }
