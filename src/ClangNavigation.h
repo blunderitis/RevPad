@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,7 +26,7 @@ public:
     ClangNavigation();
     ~ClangNavigation();
     std::vector<ClangLocation> Lookup(const std::wstring& workspace, const std::vector<ClangDocument>& documents,
-                                     int line, int column, bool references);
+                                     int line, int column, bool references, std::chrono::milliseconds loadingLimit);
 private:
     struct Server;
     std::unique_ptr<Server> m_server;

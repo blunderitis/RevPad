@@ -119,7 +119,8 @@ public:
         send("initialized", object({}));
     }
 
-    std::vector<SourceLocation> lookup(std::vector<SourceBuffer>& docs, int line, int column, LookupKind kind)
+    std::vector<SourceLocation> lookup(std::vector<SourceBuffer>& docs, int line, int column, LookupKind kind,
+                                       std::chrono::milliseconds loadingLimit)
     {
         if (docs.empty()) return {};
         std::map<std::string,std::string> current;
@@ -162,15 +163,14 @@ public:
             json_object_object_add(params, "context", object({{"includeDeclaration", json_object_new_boolean(true)}}));
         const auto* method = kind == LookupKind::References ? "textDocument/references" : "textDocument/definition";
         Json arguments(params);
-        auto reply = request(method, json_object_get(params));
+        auto ask = [&] { return request(method, json_object_get(arguments.get())); };
+        auto empty = [](const Json& reply) {
+            auto* result = field(reply.get(), "result");
+            return !result || (json_object_is_type(result, json_type_array) && !json_object_array_length(result));
+        };
+        auto reply = tool == LanguageServer::Tool::RustAnalyzer ?
+            startup.lookup(mutex, ready, closed, loadingLimit, ask, empty) : ask();
         auto* result = field(reply.get(), "result");
-        if (tool == LanguageServer::Tool::RustAnalyzer && std::exchange(firstLookup, false) &&
-            (!result || (json_object_is_type(result, json_type_array) && !json_object_array_length(result))) &&
-            startup.wait(mutex, ready, closed))
-        {
-            reply = request(method, arguments.release());
-            result = field(reply.get(), "result");
-        }
         std::vector<SourceLocation> locations;
         auto add = [&](json_object* location) {
             auto* uri = field(location, "uri");
@@ -206,7 +206,7 @@ private:
     std::map<int, Json> replies;
     std::map<std::string,std::string> buffers;
     int serial = 0, version = 0;
-    bool closed = false, firstLookup = true;
+    bool closed = false;
     LanguageServer::Startup startup;
 
     void send(const char* method, json_object* params, int id = 0)
@@ -289,6 +289,7 @@ struct Job
     LookupKind kind;
     std::vector<SourceLocation> locations;
     std::string error;
+    bool loading = false;
 };
 
 bool choose(GtkWindow* parent, const std::vector<SourceLocation>& locations, SourceLocation& chosen)
@@ -338,6 +339,8 @@ bool choose(GtkWindow* parent, const std::vector<SourceLocation>& locations, Sou
 
 struct ClangLookup::State
 {
+    explicit State(std::chrono::milliseconds limit) : loadingLimit(limit) {}
+    const std::chrono::milliseconds loadingLimit;
     std::mutex mutex;
     std::unique_ptr<Server> server;
     std::string root;
@@ -362,7 +365,12 @@ struct ClangLookup::State
             }), server.get(), nullptr);
             if (fresh)
                 server->initialize(root);
-            job.locations = server->lookup(job.buffers, job.line, job.character, job.kind);
+            job.locations = server->lookup(job.buffers, job.line, job.character, job.kind, loadingLimit);
+        }
+        catch (const LanguageServer::StillLoading& error)
+        {
+            job.error = error.what();
+            job.loading = true;
         }
         catch (const std::exception& error)
         {
@@ -370,12 +378,12 @@ struct ClangLookup::State
         }
         if (connection)
             g_cancellable_disconnect(cancel, connection);
-        if (!job.error.empty() || g_cancellable_is_cancelled(cancel))
+        if ((!job.error.empty() && !job.loading) || g_cancellable_is_cancelled(cancel))
             server.reset();
     }
 };
 
-ClangLookup::ClangLookup() : state(std::make_shared<State>()) {}
+ClangLookup::ClangLookup(std::chrono::milliseconds loadingLimit) : state(std::make_shared<State>(loadingLimit)) {}
 ClangLookup::~ClangLookup() = default;
 
 bool ClangLookup::lookup(GtkWindow* parent, const std::string& root, std::vector<SourceBuffer> buffers,
@@ -396,7 +404,7 @@ bool ClangLookup::lookup(GtkWindow* parent, const std::string& root, std::vector
         kind == LookupKind::References ? "references" : "the definition", LanguageServer::executable(selected));
     auto* cancel = g_cancellable_new();
     struct Request { std::shared_ptr<State> state; Job job; };
-    auto request = std::make_shared<Request>(Request{state, {root, std::move(buffers), line, character, kind, {}, {}}});
+    auto request = std::make_shared<Request>(Request{state, {root, std::move(buffers), line, character, kind, {}, {}, false}});
     auto* task = g_task_new(dialog, cancel, +[](GObject* object, GAsyncResult* result, gpointer) {
         if (!g_cancellable_is_cancelled(g_task_get_cancellable(G_TASK(result))))
             gtk_dialog_response(GTK_DIALOG(object), GTK_RESPONSE_OK);
@@ -420,7 +428,7 @@ bool ClangLookup::lookup(GtkWindow* parent, const std::string& root, std::vector
     if (!job.error.empty() || job.locations.empty())
     {
         const char* emptyMessage = kind == LookupKind::CorrespondingFile ? "No corresponding source or header found." : "No symbol locations found.";
-        auto* info = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, job.error.empty() ? GTK_MESSAGE_INFO : GTK_MESSAGE_ERROR,
+        auto* info = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, job.error.empty() || job.loading ? GTK_MESSAGE_INFO : GTK_MESSAGE_ERROR,
             GTK_BUTTONS_CLOSE, "%s", job.error.empty() ? emptyMessage : job.error.c_str());
         gtk_dialog_run(GTK_DIALOG(info));
         gtk_widget_destroy(info);

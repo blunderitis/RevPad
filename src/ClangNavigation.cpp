@@ -97,7 +97,7 @@ struct ClangNavigation::Server
     std::mutex mutex;
     std::condition_variable ready;
     std::map<int, std::wstring> replies;
-    bool closed = false, firstLookup = true;
+    bool closed = false;
     LanguageServer::Startup startup;
     int serial = 0;
     std::map<std::wstring, std::string> buffers;
@@ -226,7 +226,8 @@ ClangNavigation::ClangNavigation() = default;
 ClangNavigation::~ClangNavigation() = default;
 
 std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace, const std::vector<ClangDocument>& documents,
-                                                   int line, int column, bool references)
+                                                   int line, int column, bool references,
+                                                   std::chrono::milliseconds loadingLimit)
 {
     if (documents.empty()) return {};
     winrt::init_apartment();
@@ -289,11 +290,12 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
             {L"position", Object({{L"line", JsonValue::CreateNumberValue(line)}, {L"character", JsonValue::CreateNumberValue(column)}})}});
         if (references) params.Insert(L"context", Object({{L"includeDeclaration", JsonValue::CreateBooleanValue(true)}}));
         const auto* method = references ? L"textDocument/references" : L"textDocument/definition";
-        auto result = server.Request(method, params);
-        if (tool == LanguageServer::Tool::RustAnalyzer && std::exchange(server.firstLookup, false) &&
-            (result.ValueType() == JsonValueType::Null || (result.ValueType() == JsonValueType::Array && !result.GetArray().Size())) &&
-            server.startup.wait(server.mutex, server.ready, server.closed))
-            result = server.Request(method, params);
+        auto request = [&] { return server.Request(method, params); };
+        auto empty = [](const IJsonValue& value) {
+            return value.ValueType() == JsonValueType::Null || (value.ValueType() == JsonValueType::Array && !value.GetArray().Size());
+        };
+        auto result = tool == LanguageServer::Tool::RustAnalyzer ?
+            server.startup.lookup(server.mutex, server.ready, server.closed, loadingLimit, request, empty) : request();
         std::vector<ClangLocation> locations;
         auto add = [&](JsonObject location) {
             const bool link = location.HasKey(L"targetUri");
@@ -312,5 +314,6 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
             for (auto item : result.GetArray()) add(item.GetObject());
         return locations;
     }
+    catch (const LanguageServer::StillLoading&) { throw; }
     catch (...) { m_server.reset(); throw; }
 }
