@@ -1075,8 +1075,8 @@ bool CCmdHeaderSource::GetIncludes(const CDocument& doc, CScintillaWnd& edit, st
     // A duplicate is an include with the same name and type as another in the list.
     std::sort(includes.begin(), includes.end(), [](const RelatedFileItem& a, const RelatedFileItem& b) -> bool {
         // Put user before system includes.
-        if (a.type == RelatedType::SystemInclude && b.type == RelatedType::UserInclude)
-            return false;
+        if (a.type != b.type)
+            return a.type == RelatedType::UserInclude;
         // Within the same type, sort by name.
         // don't use PathCompare since we're sorting to show in an UI
         // and PathCompare should not use StrCmpLogicalW because it's not
