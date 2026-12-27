@@ -283,10 +283,7 @@ void CMainWindow::HandleAfterInit()
     }
     m_fileTree.EnableDocumentTracking();
 
-    std::thread([window = m_hwnd] {
-        if (CAppUtils::CheckForUpdate(false))
-            PostMessage(window, WM_UPDATEAVAILABLE, 0, 0);
-    }).detach();
+    m_updateCheck.start(*this, false);
 
     CCommandHandler::Instance().AfterInit();
     if (source && FindAppMainWindow(source) == source)

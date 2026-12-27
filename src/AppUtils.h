@@ -17,6 +17,7 @@
 
 #pragma once
 #include <string>
+#include "UpdateManifest.h"
 
 class CAppUtils
 {
@@ -27,9 +28,9 @@ public:
     static std::wstring             GetDataPath(HMODULE hMod = nullptr);
     static std::wstring             GetLanguagePackPath(const std::wstring& locale);
     static std::wstring             GetSessionID();
-    static bool                     CheckForUpdate(bool force);
-    static bool                     DownloadUpdate(HWND hWnd, bool bInstall);
-    static bool                     ShowUpdateAvailableDialog(HWND hWnd);
+    static bool                     IsUpdateCheckDue();
+    static bool                     DownloadUpdate(HWND hWnd, bool bInstall, const Updates::Package& update);
+    static bool                     ShowUpdateAvailableDialog(HWND hWnd, const Updates::Package& update);
     static HRESULT CALLBACK         TDLinkClickCallback(HWND hWnd, UINT uNotification, WPARAM wParam, LPARAM lParam, LONG_PTR dwRefData);
     static bool                     HasSameMajorVersion(const std::wstring& path);
     static HRESULT                  AddResStringItem(IUICollectionPtr& collection, int resId, int cat = UI_COLLECTION_INVALIDINDEX, IUIImagePtr pImg = nullptr);
@@ -43,8 +44,4 @@ public:
     static bool                     TryParse(const wchar_t* s, unsigned long& result, bool emptyOk = false, unsigned long def = 0, int base = 10);
     static std::wstring             GetProgramFilesX86Folder();
     static const char*              GetResourceData(const wchar_t * resName, int id, DWORD& resLen);
-private:
-    static std::wstring             m_updateFilename;
-    static std::wstring             m_updateUrl;
 };
-

@@ -23,7 +23,11 @@
 #include "RevPad.h"
 #include "StringUtils.h"
 #include "PathUtils.h"
-#include "TempFile.h"
+#include "UpdateCheck.h"
+#include "OnOutOfScope.h"
+#include <thread>
+#include <urlmon.h>
+#include <wrl/client.h>
 #include "UnicodeUtils.h"
 #include "SmartHandle.h"
 #include "ProgressDlg.h"
@@ -46,9 +50,6 @@
 #pragma comment(lib, "Urlmon.lib")
 #pragma comment(lib, "Shell32.lib")
 #pragma comment(lib, "DbgHelp.lib")
-
-std::wstring CAppUtils::m_updateFilename;
-std::wstring CAppUtils::m_updateUrl;
 
 CAppUtils::CAppUtils()
 {
@@ -149,88 +150,95 @@ std::wstring CAppUtils::GetSessionID()
     return t;
 }
 
-bool CAppUtils::CheckForUpdate(bool force)
+bool CAppUtils::IsUpdateCheckDue()
 {
-    bool bNewerAvailable = false;
-    // check for newer versions
-    if (force || CIniSettings::Instance().GetInt64(L"updatecheck", L"auto", TRUE) != FALSE)
+    const auto& settings = CIniSettings::Instance();
+    if (settings.GetInt64(L"updatecheck", L"auto", TRUE) == FALSE)
+        return false;
+    time_t last = settings.GetInt64(L"updatecheck", L"last", 0);
+    double days = std::difftime(time(nullptr), last) / (60 * 60 * 24);
+    return days >= 7.0 && IsRevPadInstalledHere();
+}
+
+namespace
+{
+std::optional<Updates::Package> fetchUpdate()
+{
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return {};
+    OnOutOfScope(CoUninitialize());
+    constexpr auto url = L"https://github.com/blunderitis/RevPad/releases/latest/download/version.txt";
+    Microsoft::WRL::ComPtr<IStream> stream;
+    if (FAILED(URLOpenBlockingStreamW(nullptr, url, stream.GetAddressOf(), 0, nullptr)) || !stream) return {};
+    char bytes[8193];
+    ULONG used = 0;
+    while (used < sizeof(bytes))
     {
-        time_t now;
-        time(&now);
-        time_t last = CIniSettings::Instance().GetInt64(L"updatecheck", L"last", 0);
-        double days = std::difftime(now, last) / (60 * 60 * 24);
-        if ((days >= 7.0) || force)
-        {
-            if (!force && !IsRevPadInstalledHere())
-                return false;
-
-            std::wstring tempFile = CTempFiles::Instance().GetTempFilePath(true);
-
-            std::wstring sCheckURL = L"https://github.com/blunderitis/RevPad/releases/latest/download/version.txt";
-            HRESULT res = URLDownloadToFile(nullptr, sCheckURL.c_str(), tempFile.c_str(), 0, nullptr);
-            if (res == S_OK)
-            {
-                CIniSettings::Instance().SetInt64(L"updatecheck", L"last", now);
-                std::ifstream file;
-                file.open(tempFile.c_str());
-                if (file.good())
-                {
-                    char line[1024];
-                    const char* pLine = line;
-                    file.getline(line, sizeof(line));
-                    int major = 0;
-                    int minor = 0;
-                    int micro = 0;
-                    int build = 0;
-
-                    major = atoi(pLine);
-                    pLine = strchr(pLine, '.');
-                    if (pLine)
-                    {
-                        pLine++;
-                        minor = atoi(pLine);
-                        pLine = strchr(pLine, '.');
-                        if (pLine)
-                        {
-                            pLine++;
-                            micro = atoi(pLine);
-                            pLine = strchr(pLine, '.');
-                            if (pLine)
-                            {
-                                pLine++;
-                                build = atoi(pLine);
-                            }
-                        }
-                    }
-                    if (major > BP_VERMAJOR)
-                        bNewerAvailable = true;
-                    else if ((minor > BP_VERMINOR)&&(major == BP_VERMAJOR))
-                        bNewerAvailable = true;
-                    else if ((micro > BP_VERMICRO)&&(minor == BP_VERMINOR)&&(major == BP_VERMAJOR))
-                        bNewerAvailable = true;
-                    else if ((build > BP_VERBUILD)&&(micro == BP_VERMICRO)&&(minor == BP_VERMINOR)&&(major == BP_VERMAJOR))
-                        bNewerAvailable = true;
-                    // Release assets are listed in x64, x86, ARM64 order.
-#if defined(_M_ARM64)
-                    constexpr int skipLines = 4;
-#elif defined(_WIN64)
-                    constexpr int skipLines = 0;
-#else
-                    constexpr int skipLines = 2;
-#endif
-                    for (int i = 0; i < skipLines; ++i)
-                        file.getline(line, sizeof(line));
-                    file.getline(line, sizeof(line));
-                    m_updateUrl = CUnicodeUtils::StdGetUnicode(line);
-                    file.getline(line, sizeof(line));
-                    m_updateFilename = CUnicodeUtils::StdGetUnicode(line);
-                }
-                file.close();
-                DeleteFile(tempFile.c_str());
-            }
-        }
+        ULONG count = 0;
+        if (FAILED(stream->Read(bytes + used, static_cast<ULONG>(sizeof(bytes)) - used, &count))) return {};
+        if (!count) break;
+        used += count;
     }
-    return bNewerAvailable;
+#if defined(_M_ARM64)
+    constexpr size_t architecture = 2;
+#elif defined(_WIN64)
+    constexpr size_t architecture = 0;
+#else
+    constexpr size_t architecture = 1;
+#endif
+    return Updates::parse({bytes, used}, architecture);
+}
+}
+
+bool UpdateCheck::start(HWND window, bool manual)
+{
+    if (result.valid() || (!manual && !CAppUtils::IsUpdateCheckDue())) return false;
+    if (!SetTimer(window, timer, 150, nullptr)) return false;
+    try
+    {
+        std::packaged_task<std::optional<Updates::Package>()> download(fetchUpdate);
+        auto pending = download.get_future();
+        std::thread(std::move(download)).detach();
+        result = std::move(pending);
+        requested = manual;
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        KillTimer(window, timer);
+        return false;
+    }
+}
+
+void UpdateCheck::poll(HWND window)
+{
+    if (!result.valid() || result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    KillTimer(window, timer);
+    std::optional<Updates::Package> update;
+    try
+    {
+        update = result.get();
+    }
+    catch (const std::exception&)
+    {
+        // Treat worker failures like a failed download.
+    }
+    if (requested)
+        EnableWindow(GetDlgItem(window, IDC_UPDATECHECK), TRUE);
+    else if (!CAppUtils::IsUpdateCheckDue())
+        return; // A manual check completed or automatic checks were disabled.
+    if (!update)
+    {
+        if (requested) MessageBoxW(window, L"Could not check for updates.", L"RevPad", MB_ICONWARNING);
+        return;
+    }
+    CIniSettings::Instance().SetInt64(L"updatecheck", L"last", time(nullptr));
+    if (update->version > Updates::Version{BP_VERMAJOR, BP_VERMINOR, BP_VERMICRO, BP_VERBUILD})
+        CAppUtils::ShowUpdateAvailableDialog(window, *update);
+    else if (requested)
+    {
+        ResString noUpdate(g_hRes, IDS_NOUPDATES);
+        MessageBoxW(window, noUpdate, L"RevPad", MB_ICONINFORMATION);
+    }
 }
 
 HRESULT CALLBACK CAppUtils::TDLinkClickCallback(HWND hWnd, UINT uNotification, WPARAM /*wParam*/, LPARAM lParam, LONG_PTR /*dwRefData*/)
@@ -245,11 +253,10 @@ HRESULT CALLBACK CAppUtils::TDLinkClickCallback(HWND hWnd, UINT uNotification, W
     return S_OK;
 }
 
-bool CAppUtils::DownloadUpdate(HWND hWnd, bool bInstall)
+bool CAppUtils::DownloadUpdate(HWND hWnd, bool bInstall, const Updates::Package& update)
 {
-    if (m_updateFilename.empty() || m_updateUrl.empty())
-        return false;
-
+    const auto url = CUnicodeUtils::StdGetUnicode(update.url);
+    const auto filename = CUnicodeUtils::StdGetUnicode(update.filename);
     PWSTR downloadPath = nullptr;
     HRESULT hr = SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &downloadPath);
     if (SUCCEEDED(hr))
@@ -257,7 +264,7 @@ bool CAppUtils::DownloadUpdate(HWND hWnd, bool bInstall)
         std::wstring sDownloadFile = downloadPath;
         CoTaskMemFree(downloadPath);
         sDownloadFile += L"\\";
-        sDownloadFile += m_updateFilename;
+        sDownloadFile += filename;
 
         CProgressDlg progDlg;
         progDlg.SetTitle(L"RevPad Update");
@@ -268,7 +275,7 @@ bool CAppUtils::DownloadUpdate(HWND hWnd, bool bInstall)
 
         CDownloadFile fileDownloader(L"RevPad", &progDlg);
 
-        if (fileDownloader.DownloadFile(m_updateUrl, sDownloadFile))
+        if (fileDownloader.DownloadFile(url, sDownloadFile))
         {
             progDlg.Stop();
             if (bInstall)
@@ -294,7 +301,7 @@ bool CAppUtils::DownloadUpdate(HWND hWnd, bool bInstall)
     return SUCCEEDED(hr);
 }
 
-bool CAppUtils::ShowUpdateAvailableDialog( HWND hWnd )
+bool CAppUtils::ShowUpdateAvailableDialog(HWND hWnd, const Updates::Package& update)
 {
     TASKDIALOGCONFIG tdc = { sizeof(TASKDIALOGCONFIG) };
     int nClickedBtn;
@@ -325,7 +332,7 @@ bool CAppUtils::ShowUpdateAvailableDialog( HWND hWnd )
     {
         if ((nClickedBtn == 1000)||(nClickedBtn == 1001))
         {
-            CAppUtils::DownloadUpdate(hWnd, nClickedBtn==1000);
+            CAppUtils::DownloadUpdate(hWnd, nClickedBtn==1000, update);
         }
         if (bCheckboxChecked)
             CIniSettings::Instance().SetInt64(L"updatecheck", L"auto", FALSE);

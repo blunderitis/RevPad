@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows checks for updates in the background. Update checks and function scans now access settings on the UI thread.
 - Updated Lexilla, which provides syntax highlighting, to version 5.6.0. It fixes reads outside memory in several languages, including when folding Abaqus files with non-ASCII text.
 - Highlight front matter in Markdown, triple-quoted strings in Pascal and backquoted strings in assembly.
 

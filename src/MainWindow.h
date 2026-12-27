@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #pragma once
+#include "UpdateCheck.h"
 #include "BaseWindow.h"
 #include "RichStatusBar.h"
 #include "TabBar.h"
@@ -145,6 +146,7 @@ protected:
     LRESULT          DoCommand(WPARAM wParam, LPARAM lParam);
 
 private:
+    UpdateCheck m_updateCheck;
     static std::wstring              GetAppName();
     HWND                             FindAppMainWindow(HWND hStartWnd, bool* isThisInstance = nullptr) const;
     void                             ResizeChildWindows();
