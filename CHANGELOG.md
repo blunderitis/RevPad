@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Windows no longer empties files saved as GB18030 or UTF-7. If a document contains characters its encoding cannot hold, RevPad offers to save it as UTF-8 and leaves the file untouched if you cancel.
+- Emoji and other characters outside the basic Unicode range survive loading and saving in UTF-16 and UTF-32 on Windows.
+- Plain ASCII files open as UTF-8 on Windows by default. Turn off **When loading, prefer utf8 over ANSI/Local** to open them in the system code page. UTF-8 text that starts after a long ASCII section is also recognized.
+- On Windows, EditorConfig files apply in folders with any Unicode name, and `charset = utf-8-bom` is supported.
+- A failed save on Windows keeps the document marked as unsaved.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.

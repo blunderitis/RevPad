@@ -54,6 +54,15 @@ jobs:
       working-directory: ${{env.GITHUB_WORKSPACE}}
       run: nuget restore ${{env.SOLUTION_FILE_PATH}}
 
+    - name: Test encoding round trips
+      working-directory: ${{env.GITHUB_WORKSPACE}}
+      run: |
+        cmake -S tools/fixtures/windows -B obj/windows-tests -A x64
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build obj/windows-tests --config Release
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        ctest --test-dir obj/windows-tests -C Release --output-on-failure --no-tests=error
+
     - name: Build x64
       working-directory: ${{env.GITHUB_WORKSPACE}}
       run: msbuild /m /p:Configuration=${{env.BUILD_CONFIGURATION}} /p:Platform=x64 ${{env.SOLUTION_FILE_PATH}}

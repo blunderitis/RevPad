@@ -35,20 +35,30 @@ http://code.google.com/p/inih/
 #include "global.h"
 
 #include <stdio.h>
-#include <ctype.h>
 #include <string.h>
 
 #include "ini.h"
+
+#ifdef WIN32
+# include <windows.h>
+#endif
 
 #define MAX_LINE 500
 #define MAX_SECTION MAX_SECTION_NAME
 #define MAX_NAME MAX_PROPERTY_NAME
 
+/* ASCII only: isspace depends on the locale and can match bytes inside UTF-8
+   characters. */
+static int is_ascii_space(char c)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
 /* Strip whitespace chars off end of given string, in place. Return s. */
 static char* rstrip(char* s)
 {
     char* p = s + strlen(s);
-    while (p > s && isspace(*--p))
+    while (p > s && is_ascii_space(*--p))
         *p = '\0';
     return s;
 }
@@ -56,7 +66,7 @@ static char* rstrip(char* s)
 /* Return pointer to first non-whitespace char in given string. */
 static char* lskip(const char* s)
 {
-    while (*s && isspace(*s))
+    while (*s && is_ascii_space(*s))
         s++;
     return (char*)s;
 }
@@ -68,7 +78,7 @@ static char* find_char_or_comment(const char* s, char c)
 {
     int was_whitespace = 0;
     while (*s && *s != c && !(was_whitespace && (*s == ';' || *s == '#'))) {
-        was_whitespace = isspace(*s);
+        was_whitespace = is_ascii_space(*s);
         s++;
     }
     return (char*)s;
@@ -81,7 +91,7 @@ static char* find_last_char_or_comment(const char* s, char c)
     while (*s && !(was_whitespace && (*s == ';' || *s == '#'))) {
         if (*s == c)
             last_char = s;
-        was_whitespace = isspace(*s);
+        was_whitespace = is_ascii_space(*s);
         s++;
     }
     return (char*)last_char;
@@ -182,6 +192,24 @@ int ini_parse_file(FILE* file,
     return error;
 }
 
+#ifdef WIN32
+/* RevPad passes UTF-8 paths. fopen would read them in the system code page. */
+static FILE* open_utf8(const char* filename)
+{
+    FILE* file = NULL;
+    int size = MultiByteToWideChar(CP_UTF8, 0, filename, -1, NULL, 0);
+    wchar_t* wide = size ? (wchar_t*)malloc(size * sizeof(wchar_t)) : NULL;
+    if (wide) {
+        MultiByteToWideChar(CP_UTF8, 0, filename, -1, wide, size);
+        file = _wfopen(wide, L"r");
+        free(wide);
+    }
+    return file;
+}
+#else
+# define open_utf8(filename) fopen(filename, "r")
+#endif
+
 /* See documentation in header file. */
 EDITORCONFIG_LOCAL
 int ini_parse(const char* filename,
@@ -191,7 +219,7 @@ int ini_parse(const char* filename,
     FILE* file;
     int error;
 
-    file = fopen(filename, "r");
+    file = open_utf8(filename);
     if (!file)
         return -1;
     error = ini_parse_file(file, handler, user);

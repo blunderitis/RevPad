@@ -454,7 +454,8 @@ void checkProjectTools(const fs::path& home)
     const auto rulesDir = home / "widths";
     fs::create_directories(rulesDir);
     std::ofstream(rulesDir / ".editorconfig") << "root = true\n[*]\nindent_size = 2147483647\ntab_width = 0\n"
-                                              "[valid.cpp]\nindent_size = tab\ntab_width = 6\n";
+                                              "[valid.cpp]\nindent_size = tab\ntab_width = 6\n"
+                                              "[à;b.cpp]\ntab_width = 5\n";
     auto rulesFor = [&](const char* name) {
         auto* file = g_file_new_for_path((rulesDir / name).c_str());
         auto rules = fileRules(file);
@@ -466,6 +467,8 @@ void checkProjectTools(const fs::path& home)
     check(invalid.indent == 0 && invalid.tabWidth == Indentation::defaultWidth &&
           (valid.indent == 0 || valid.indent == 6) && valid.tabWidth == 6,
           "EditorConfig supplied an unsafe width or broke indent_size=tab");
+    // à ends in 0xa0, which some locales classify as a space. That would turn ;b into a comment.
+    check(rulesFor("à;b.cpp").tabWidth == 5, "EditorConfig treated part of a UTF-8 character as whitespace");
     auto root = home / "mixed project";
     fs::create_directories(root / "native");
     fs::create_directories(root / "rust/src");

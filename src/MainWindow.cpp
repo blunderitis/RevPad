@@ -5173,7 +5173,14 @@ void CMainWindow::SendTabToWindow(DocID id, HWND target)
     if (tempPath.empty())
         return;
     OnOutOfScope(DeleteFile(tempPath.c_str()););
-    if (!m_docManager.SaveFile(*this, doc, tempPath))
+    // The receiving window detects the encoding, so UTF-8 carries text the current one cannot hold.
+    CDocument transfer = doc;
+    if (!m_docManager.CanSaveEncoding(doc))
+    {
+        transfer.m_encodingSaving = CP_UTF8;
+        transfer.m_bHasBOMSaving  = false;
+    }
+    if (!m_docManager.SaveFile(*this, transfer, tempPath))
         return;
 
     CPosData current;

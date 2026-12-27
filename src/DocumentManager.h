@@ -76,8 +76,7 @@ struct hash<DocID>
 };
 } // namespace std
 
-constexpr int ReadBlockSize  = 128 * 1024; // 128 kB
-constexpr int WriteBlockSize = 128 * 1024; // 128 kB
+constexpr int ReadBlockSize = 128 * 1024; // 128 kB
 
 class CDocumentManager
 {
@@ -97,12 +96,15 @@ public:
     CDocument         LoadFile(HWND hWnd, const std::wstring& path, int encoding, bool createIfMissing);
     bool              SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) const;
     bool              SaveFile(HWND hWnd, CDocument& doc, const std::wstring& path) const;
+    // False if saving in the document's encoding would change or lose characters.
+    bool              CanSaveEncoding(const CDocument& doc) const;
     static bool       UpdateFileTime(CDocument& doc, bool bIncludeReadonly);
     DocModifiedState  HasFileChanged(DocID id) const;
     std::vector<char> ReadNewData(CDocument& doc);
 
 private:
-    bool SaveDoc(HWND hWnd, const std::wstring& path, const CDocument& doc) const;
+    bool             SaveDoc(HWND hWnd, const std::wstring& path, const CDocument& doc) const;
+    std::string_view GetText(const CDocument& doc) const;
 
 private:
     // A /wait request belongs to an open tab, not a copy of its contents.
@@ -119,9 +121,5 @@ private:
     std::map<DocID, CDocument> m_documents;
     CScintillaWnd              m_scratchScintilla;
 
-    char                       m_data[ReadBlockSize + 8];
-    const int                  m_wideBufSize = ReadBlockSize * 2;
-    std::unique_ptr<wchar_t[]> m_wideBuf;
-    const int                  m_charBufSize = ReadBlockSize * 4;
-    std::unique_ptr<char[]>    m_charBuf;
+    char                       m_data[ReadBlockSize];
 };

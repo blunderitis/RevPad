@@ -31,7 +31,7 @@ LRESULT CDefaultEncodingDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPA
 
             UINT      cp         = static_cast<UINT>(CIniSettings::Instance().GetInt64(L"Defaults", L"encodingnew", GetACP()));
             bool      bom        = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingnewbom", 0) != 0;
-            bool      preferUtf8 = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingutf8overansi", 0) != 0;
+            bool      preferUtf8 = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingutf8overansi", 1) != 0;
             EOLFormat eol        = static_cast<EOLFormat>(CIniSettings::Instance().GetInt64(L"Defaults", L"lineendingnew", static_cast<int>(EOLFormat::Win_Format)));
 
             if (cp == GetACP())

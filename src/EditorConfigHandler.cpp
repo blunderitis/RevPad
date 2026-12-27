@@ -47,7 +47,7 @@ void CEditorConfigHandler::ApplySettingsForPath(const std::wstring& path, CScint
     {
         editorconfig_handle eh = editorconfig_handle_init();
 
-        if (editorconfig_parse(CUnicodeUtils::StdGetANSI(path).c_str(), eh) == 0)
+        if (editorconfig_parse(CUnicodeUtils::StdGetUTF8(path).c_str(), eh) == 0)
         {
             EditorConfigData data{};
             data.handle     = eh;
@@ -99,6 +99,11 @@ void CEditorConfigHandler::ApplySettingsForPath(const std::wstring& path, CScint
                 {
                     doc.m_encodingSaving = CP_UTF8;
                     doc.m_bHasBOMSaving  = false;
+                }
+                else if (strcmp(value, "utf-8-bom") == 0)
+                {
+                    doc.m_encodingSaving = CP_UTF8;
+                    doc.m_bHasBOMSaving  = true;
                 }
                 else if (strcmp(value, "utf-16le") == 0)
                 {

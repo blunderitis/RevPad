@@ -472,6 +472,7 @@
     <ClInclude Include="Folding.h" />
     <ClInclude Include="Whitespace.h" />
     <ClInclude Include="DocumentManager.h" />
+    <ClInclude Include="TextEncoding.h" />
     <ClInclude Include="EditorConfigHandler.h" />
     <ClInclude Include="FileTree.h" />
     <ClInclude Include="KeyboardShortcutHandler.h" />
@@ -639,6 +640,9 @@
     </ClCompile>
     <ClCompile Include="GitOverlay.cpp" />
     <ClCompile Include="DocumentManager.cpp" />
+    <ClCompile Include="TextEncoding.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="EditorConfigHandler.cpp" />
     <ClCompile Include="FileTree.cpp" />
     <ClCompile Include="KeyboardShortcutHandler.cpp" />
