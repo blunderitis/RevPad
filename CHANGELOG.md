@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed a crash when opening a file in a folder whose `.editorconfig` has a section such as `[{a,b\}]`.
+
 - Fixed file saving and recovery on Windows, Linux and macOS. Failed writes leave the previous file intact, recovered drafts stay unsaved, and stale undo history is ignored.
 - Improved search and replace, syntax highlighting, comment toggling, printing, file following and handling of large inputs.
 - Fixed Git review progress, changed function ranges, checkpoint comparisons, conflict handling and navigation through build output.

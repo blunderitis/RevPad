@@ -1,3 +1,4 @@
+#include "../../src/gtk/TextFormat.h"
 #include "../../src/gtk/DocumentFile.h"
 #include "../../src/gtk/Application.h"
 #include "../../src/gtk/EditorTab.h"
@@ -36,6 +37,21 @@ static std::string readBytes(const fs::path& file)
 {
     std::ifstream input(file, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(input), {});
+}
+
+static void editorConfig(const fs::path& home)
+{
+    // The escaped brace leaves the list open. The parser used to crash on it.
+    const auto braceDir = home / "braces";
+    fs::create_directories(braceDir);
+    std::ofstream(braceDir / ".editorconfig") << "root = true\n[{a,b\\}]\ntab_width = 3\n[*.cpp]\ntab_width = 6\n";
+    auto braceWidth = [&](const char* name) {
+        auto* file = g_file_new_for_path((braceDir / name).c_str());
+        auto width = fileRules(file).tabWidth;
+        g_object_unref(file);
+        return width;
+    };
+    check(braceWidth("main.cpp") == 6 && braceWidth("{a,b}") == 3, "EditorConfig mishandled an escaped closing brace");
 }
 
 static void files(const fs::path& root)
@@ -375,6 +391,7 @@ int main()
         std::ofstream(root / "b.h") << "\n";
         std::ofstream(root / "includes.cpp") << "#import \"a.h\"\n#include_next \"b.h\"\n";
         check(Includes::Scan(root, root / "includes.cpp", {}, false).edges.size() == 2, "include graph");
+        editorConfig(root);
         files(root);
         git(root);
         if (!gtk_init_check(nullptr, nullptr)) return 77;

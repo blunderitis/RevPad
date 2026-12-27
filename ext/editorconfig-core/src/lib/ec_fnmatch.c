@@ -173,11 +173,22 @@ int ec_fnmatch(const char *pattern, const char *string, int flags)
                 _Bool is_empty_matched = 0;
                 _Bool is_matched = 0;  /* Do we find them matched */
                 int matched_length = 0; /* the length of the matched string */
+                const char *first_item = pattern;
                 const char *pattern1 = pattern;
                 const char *comma_brace;
 
                 for (;;) {
                     comma_brace = strpbrk(pattern, ",}");
+
+                    /* the only closing brace is escaped: treat it like the
+                     * unclosed case above */
+                    if (comma_brace == NULL) {
+                        if (*string != '{')
+                            return (EC_FNM_NOMATCH);
+                        ++ string;
+                        pattern = first_item;
+                        break;
+                    }
 
                     /* {str0,,str1,str2}, we are on the empty one. Remember the
                      * {} case is handled in the block above */
