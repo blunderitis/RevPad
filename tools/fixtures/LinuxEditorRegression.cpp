@@ -451,6 +451,18 @@ void checkProjectTools(const fs::path& home)
         home / "test.log", false, [&](const std::string& line) { output += "[" + line + "]"; });
     check(!command.code && output == "[first][last]", "Retry lost the last partial line or included old output");
 
+    // The escaped brace leaves the list open. The parser used to crash on it.
+    const auto braceDir = home / "braces";
+    fs::create_directories(braceDir);
+    std::ofstream(braceDir / ".editorconfig") << "root = true\n[{a,b\\}]\ntab_width = 3\n[*.cpp]\ntab_width = 6\n";
+    auto braceWidth = [&](const char* name) {
+        auto* file = g_file_new_for_path((braceDir / name).c_str());
+        auto width = fileRules(file).tabWidth;
+        g_object_unref(file);
+        return width;
+    };
+    check(braceWidth("main.cpp") == 6 && braceWidth("{a,b}") == 3, "EditorConfig mishandled an escaped closing brace");
+
     const auto rulesDir = home / "widths";
     fs::create_directories(rulesDir);
     std::ofstream(rulesDir / ".editorconfig") << "root = true\n[*]\nindent_size = 2147483647\ntab_width = 0\n"
