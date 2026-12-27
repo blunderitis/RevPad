@@ -41,6 +41,14 @@ static std::string readBytes(const fs::path& file)
 
 static void editorConfig(const fs::path& home)
 {
+    // Only a sanitizer build notices if a long name overruns the parser's buffer.
+    const auto longNameDir = home / "long name";
+    fs::create_directories(longNameDir);
+    std::ofstream(longNameDir / ".editorconfig") << "root = true\n[*]\n" << std::string(250, 'A') << " = 1\ntab_width = 6\n";
+    auto* longNameFile = g_file_new_for_path((longNameDir / "main.cpp").c_str());
+    check(fileRules(longNameFile).tabWidth == 6, "A long EditorConfig property name broke the rules after it");
+    g_object_unref(longNameFile);
+
     // The escaped brace leaves the list open. The parser used to crash on it.
     const auto braceDir = home / "braces";
     fs::create_directories(braceDir);

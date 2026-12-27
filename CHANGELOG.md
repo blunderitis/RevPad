@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed a buffer overflow when an `.editorconfig` property name has 200 or more characters.
+
 - Fixed a crash when opening a file in a folder whose `.editorconfig` has a section such as `[{a,b\}]`.
 
 - Fixed file saving and recovery on Windows, Linux and macOS. Failed writes leave the previous file intact, recovered drafts stay unsaved, and stale undo history is ignored.
