@@ -50,6 +50,15 @@ static void editorConfig(const fs::path& home)
     check(fileRules(longNameFile).tabWidth == 6, "A long EditorConfig property name broke the rules after it");
     g_object_unref(longNameFile);
 
+    // A semicolon after the UTF-8 byte 0xa0 is not a comment delimiter.
+    const auto unicode = home / "日Łא";
+    fs::create_directories(unicode);
+    std::ofstream(unicode / ".editorconfig") << "root = true\n[à;b.cpp]\ncharset = utf-8-bom\ntab_width = 5\n";
+    auto* source = g_file_new_for_path((unicode / "à;b.cpp").c_str());
+    const auto rules = fileRules(source);
+    g_object_unref(source);
+    check(rules.tabWidth == 5 && rules.encoding == Encoding::Utf8Bom, "Unicode EditorConfig path or section lost");
+
     // The escaped brace leaves the list open. The parser used to crash on it.
     const auto braceDir = home / "braces";
     fs::create_directories(braceDir);

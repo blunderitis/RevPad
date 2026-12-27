@@ -2,29 +2,23 @@
 
 ## Unreleased
 
+- Windows offers to save as UTF-8 when a legacy encoding cannot represent the text. Declining leaves the file untouched.
+- Plain ASCII files open as UTF-8 by default on Windows. The preference for the local code page still applies when selected. Encoding detection continues past an ASCII-only first block.
+- Windows now reads EditorConfig files in Unicode paths and honors `charset = utf-8-bom`.
 - Windows checks for updates in the background. Update checks and function scans now access settings on the UI thread.
 - Updated Lexilla, which provides syntax highlighting, to version 5.6.0. It fixes reads outside memory in several languages, including when folding Abaqus files with non-ASCII text.
 - Highlight front matter in Markdown, triple-quoted strings in Pascal and backquoted strings in assembly.
-
 - Rust symbol lookups wait whenever rust-analyzer is loading or reloading the project. If loading takes longer than 30 seconds, RevPad tells you to try again instead of reporting that nothing was found.
-
 - On Windows, review checkpoints, notes and progress work when RevPad’s data folder has a long path, such as a portable copy inside nested folders.
-
 - Path completion on Windows works after a full-width space.
-
 - The list of related files on Windows keeps user and system includes in order and no longer repeats an include.
-
 - On Windows, following a Rust definition into another file no longer restarts rust-analyzer and reloads the project. Checkpoint comparisons also work in files opened this way.
-
 - Fixed a buffer overflow when an `.editorconfig` property name has 200 or more characters.
-
 - Fixed a crash when opening a file in a folder whose `.editorconfig` has a section such as `[{a,b\}]`.
-
 - Fixed file saving and recovery on Windows, Linux and macOS. Failed writes leave the previous file intact, recovered drafts stay unsaved, and stale undo history is ignored.
 - Improved search and replace, syntax highlighting, comment toggling, printing, file following and handling of large inputs.
 - Fixed Git review progress, changed function ranges, checkpoint comparisons, conflict handling and navigation through build output.
 - Fixed Windows tab management, spell checking, language packs, custom styles, clipboard actions and plugin commands.
-
 - Updated online help, downloads and update links for the move to [blunderitis](https://github.com/blunderitis/RevPad).
 - F12 now finds Scheme record constructors, predicates, accessors and setters. When a tab is outside the active workspace, Scheme navigation and completion search the file’s own folder.
 

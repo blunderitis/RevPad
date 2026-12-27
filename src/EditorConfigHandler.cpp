@@ -87,16 +87,16 @@ void CEditorConfigHandler::ApplySettingsForPath(const std::wstring& path, CScint
             }
             else if ((strcmp(name, "charset") == 0) && (!keepEncoding))
             {
-                // latin1 / utf-8 / utf-16be / utf-16le
+                // latin1 / utf-8 / utf-8-bom / utf-16be / utf-16le
                 if (strcmp(value, "latin1") == 0)
                 {
                     doc.m_encodingSaving = CP_ACP;
                     doc.m_bHasBOMSaving  = false;
                 }
-                else if (strcmp(value, "utf-8") == 0)
+                else if (strcmp(value, "utf-8") == 0 || strcmp(value, "utf-8-bom") == 0)
                 {
                     doc.m_encodingSaving = CP_UTF8;
-                    doc.m_bHasBOMSaving  = false;
+                    doc.m_bHasBOMSaving  = strcmp(value, "utf-8-bom") == 0;
                 }
                 else if (strcmp(value, "utf-16le") == 0)
                 {
