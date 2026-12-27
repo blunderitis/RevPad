@@ -75,7 +75,7 @@ LRESULT CAboutDlg::DoCommand(int id)
             break;
         case IDC_UPDATECHECK:
         {
-            bool bNewer = CAppUtils::CheckForUpdate(true);
+            bool bNewer = CAppUtils::CheckForUpdate();
             if (bNewer)
             {
                 CAppUtils::ShowUpdateAvailableDialog(*this);

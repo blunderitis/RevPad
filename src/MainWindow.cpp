@@ -943,9 +943,13 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             }
             return TRUE;
         }
-        case WM_UPDATEAVAILABLE:
-            CAppUtils::ShowUpdateAvailableDialog(*this);
-            break;
+        case WM_UPDATECHECKED:
+        {
+            const std::unique_ptr<UpdateInfo> update(reinterpret_cast<UpdateInfo*>(lParam));
+            if (update && CAppUtils::StoreUpdateInfo(*update))
+                CAppUtils::ShowUpdateAvailableDialog(*this);
+        }
+        break;
         case WM_AFTERINIT:
             HandleAfterInit();
             break;
@@ -2734,10 +2738,17 @@ void CMainWindow::HandleAfterInit()
     }
     m_fileTree.EnableDocumentTracking();
 
-    std::thread([window = m_hwnd] {
-        if (CAppUtils::CheckForUpdate(false))
-            PostMessage(window, WM_UPDATEAVAILABLE, 0, 0);
-    }).detach();
+    if (CAppUtils::IsUpdateCheckDue())
+    {
+        std::thread([window = m_hwnd, tempFile = CTempFiles::Instance().GetTempFilePath(true)] {
+            auto fetched = CAppUtils::FetchUpdateInfo(tempFile);
+            if (!fetched)
+                return;
+            auto update = std::make_unique<UpdateInfo>(std::move(*fetched));
+            if (PostMessage(window, WM_UPDATECHECKED, 0, reinterpret_cast<LPARAM>(update.get())))
+                update.release(); // The window owns it now.
+        }).detach();
+    }
 
     CCommandHandler::Instance().AfterInit();
     if (source && FindAppMainWindow(source) == source)

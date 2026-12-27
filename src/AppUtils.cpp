@@ -149,88 +149,96 @@ std::wstring CAppUtils::GetSessionID()
     return t;
 }
 
-bool CAppUtils::CheckForUpdate(bool force)
+bool CAppUtils::IsUpdateCheckDue()
 {
-    bool bNewerAvailable = false;
-    // check for newer versions
-    if (CIniSettings::Instance().GetInt64(L"updatecheck", L"auto", TRUE) != FALSE)
+    const auto& settings = CIniSettings::Instance();
+    if (settings.GetInt64(L"updatecheck", L"auto", TRUE) == FALSE)
+        return false;
+    time_t last = settings.GetInt64(L"updatecheck", L"last", 0);
+    double days = std::difftime(time(nullptr), last) / (60 * 60 * 24);
+    return days >= 7.0 && IsRevPadInstalledHere();
+}
+
+std::optional<UpdateInfo> CAppUtils::FetchUpdateInfo(const std::wstring& tempFile)
+{
+    std::wstring sCheckURL = L"https://github.com/mandala-dev/RevPad/releases/latest/download/version.txt";
+    if (URLDownloadToFile(nullptr, sCheckURL.c_str(), tempFile.c_str(), 0, nullptr) != S_OK)
+        return std::nullopt;
+
+    UpdateInfo update;
+    std::ifstream file;
+    file.open(tempFile.c_str());
+    if (file.good())
     {
-        time_t now;
-        time(&now);
-        time_t last = CIniSettings::Instance().GetInt64(L"updatecheck", L"last", 0);
-        double days = std::difftime(now, last) / (60 * 60 * 24);
-        if ((days >= 7.0) || force)
+        char line[1024];
+        const char* pLine = line;
+        file.getline(line, sizeof(line));
+        int major = 0;
+        int minor = 0;
+        int micro = 0;
+        int build = 0;
+
+        major = atoi(pLine);
+        pLine = strchr(pLine, '.');
+        if (pLine)
         {
-            if (!force && !IsRevPadInstalledHere())
-                return false;
-
-            std::wstring tempFile = CTempFiles::Instance().GetTempFilePath(true);
-
-            std::wstring sCheckURL = L"https://github.com/mandala-dev/RevPad/releases/latest/download/version.txt";
-            HRESULT res = URLDownloadToFile(nullptr, sCheckURL.c_str(), tempFile.c_str(), 0, nullptr);
-            if (res == S_OK)
+            pLine++;
+            minor = atoi(pLine);
+            pLine = strchr(pLine, '.');
+            if (pLine)
             {
-                CIniSettings::Instance().SetInt64(L"updatecheck", L"last", now);
-                std::ifstream file;
-                file.open(tempFile.c_str());
-                if (file.good())
+                pLine++;
+                micro = atoi(pLine);
+                pLine = strchr(pLine, '.');
+                if (pLine)
                 {
-                    char line[1024];
-                    const char* pLine = line;
-                    file.getline(line, sizeof(line));
-                    int major = 0;
-                    int minor = 0;
-                    int micro = 0;
-                    int build = 0;
-
-                    major = atoi(pLine);
-                    pLine = strchr(pLine, '.');
-                    if (pLine)
-                    {
-                        pLine++;
-                        minor = atoi(pLine);
-                        pLine = strchr(pLine, '.');
-                        if (pLine)
-                        {
-                            pLine++;
-                            micro = atoi(pLine);
-                            pLine = strchr(pLine, '.');
-                            if (pLine)
-                            {
-                                pLine++;
-                                build = atoi(pLine);
-                            }
-                        }
-                    }
-                    if (major > BP_VERMAJOR)
-                        bNewerAvailable = true;
-                    else if ((minor > BP_VERMINOR)&&(major == BP_VERMAJOR))
-                        bNewerAvailable = true;
-                    else if ((micro > BP_VERMICRO)&&(minor == BP_VERMINOR)&&(major == BP_VERMAJOR))
-                        bNewerAvailable = true;
-                    else if ((build > BP_VERBUILD)&&(micro == BP_VERMICRO)&&(minor == BP_VERMINOR)&&(major == BP_VERMAJOR))
-                        bNewerAvailable = true;
-                    // Release assets are listed in x64, x86, ARM64 order.
-#if defined(_M_ARM64)
-                    constexpr int skipLines = 4;
-#elif defined(_WIN64)
-                    constexpr int skipLines = 0;
-#else
-                    constexpr int skipLines = 2;
-#endif
-                    for (int i = 0; i < skipLines; ++i)
-                        file.getline(line, sizeof(line));
-                    file.getline(line, sizeof(line));
-                    m_updateUrl = CUnicodeUtils::StdGetUnicode(line);
-                    file.getline(line, sizeof(line));
-                    m_updateFilename = CUnicodeUtils::StdGetUnicode(line);
+                    pLine++;
+                    build = atoi(pLine);
                 }
-                file.close();
-                DeleteFile(tempFile.c_str());
             }
         }
+        if (major > BP_VERMAJOR)
+            update.newer = true;
+        else if ((minor > BP_VERMINOR)&&(major == BP_VERMAJOR))
+            update.newer = true;
+        else if ((micro > BP_VERMICRO)&&(minor == BP_VERMINOR)&&(major == BP_VERMAJOR))
+            update.newer = true;
+        else if ((build > BP_VERBUILD)&&(micro == BP_VERMICRO)&&(minor == BP_VERMINOR)&&(major == BP_VERMAJOR))
+            update.newer = true;
+        // Release assets are listed in x64, x86, ARM64 order.
+#if defined(_M_ARM64)
+        constexpr int skipLines = 4;
+#elif defined(_WIN64)
+        constexpr int skipLines = 0;
+#else
+        constexpr int skipLines = 2;
+#endif
+        for (int i = 0; i < skipLines; ++i)
+            file.getline(line, sizeof(line));
+        file.getline(line, sizeof(line));
+        update.url = CUnicodeUtils::StdGetUnicode(line);
+        file.getline(line, sizeof(line));
+        update.filename = CUnicodeUtils::StdGetUnicode(line);
     }
-    return bNewerAvailable;
+    file.close();
+    DeleteFile(tempFile.c_str());
+    return update;
+}
+
+bool CAppUtils::StoreUpdateInfo(const UpdateInfo& update)
+{
+    CIniSettings::Instance().SetInt64(L"updatecheck", L"last", time(nullptr));
+    m_updateUrl      = update.url;
+    m_updateFilename = update.filename;
+    return update.newer;
+}
+
+bool CAppUtils::CheckForUpdate()
+{
+    if (CIniSettings::Instance().GetInt64(L"updatecheck", L"auto", TRUE) == FALSE)
+        return false;
+    const auto update = FetchUpdateInfo(CTempFiles::Instance().GetTempFilePath(true));
+    return update && StoreUpdateInfo(*update);
 }
 
 HRESULT CALLBACK CAppUtils::TDLinkClickCallback(HWND hWnd, UINT uNotification, WPARAM /*wParam*/, LPARAM lParam, LONG_PTR /*dwRefData*/)

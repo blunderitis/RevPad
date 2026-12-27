@@ -16,7 +16,15 @@
 //
 
 #pragma once
+#include <optional>
 #include <string>
+
+struct UpdateInfo
+{
+    bool         newer = false;
+    std::wstring url;
+    std::wstring filename;
+};
 
 class CAppUtils
 {
@@ -27,7 +35,12 @@ public:
     static std::wstring             GetDataPath(HMODULE hMod = nullptr);
     static std::wstring             GetLanguagePackPath(const std::wstring& locale);
     static std::wstring             GetSessionID();
-    static bool                     CheckForUpdate(bool force);
+    // The settings are not locked, so the startup check reads and stores them on the UI thread.
+    // Only FetchUpdateInfo may run on another thread.
+    static bool                     IsUpdateCheckDue();
+    static std::optional<UpdateInfo> FetchUpdateInfo(const std::wstring& tempFile);
+    static bool                     StoreUpdateInfo(const UpdateInfo& update);
+    static bool                     CheckForUpdate();
     static bool                     DownloadUpdate(HWND hWnd, bool bInstall);
     static bool                     ShowUpdateAvailableDialog(HWND hWnd);
     static HRESULT CALLBACK         TDLinkClickCallback(HWND hWnd, UINT uNotification, WPARAM wParam, LPARAM lParam, LONG_PTR dwRefData);

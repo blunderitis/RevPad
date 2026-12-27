@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The startup update check on Windows no longer changes settings while the rest of RevPad may be using them.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.
