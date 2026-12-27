@@ -50,7 +50,7 @@ add_library(lexilla STATIC ${lex_sources} ${lex}/src/Lexilla.cxx
     src/CustomLexers/LexSimple.cxx
     src/CustomLexers/LexLog.cxx
     src/CustomLexers/LexSnippets.cxx)
-target_compile_features(lexilla PUBLIC cxx_std_17)
+target_compile_features(lexilla PUBLIC cxx_std_20)
 target_include_directories(lexilla PUBLIC ${lex}/include PRIVATE ${lex}/lexlib ${sci}/include)
 
 # Build the bundled EditorConfig core with its Linux configuration.

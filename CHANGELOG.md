@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updated Lexilla, which provides syntax highlighting, to version 5.6.0. It fixes reads outside memory in several languages, including when folding Abaqus files with non-ASCII text.
+- Highlight front matter in Markdown, triple-quoted strings in Pascal and backquoted strings in assembly.
+
 - Rust symbol lookups wait whenever rust-analyzer is loading or reloading the project. If loading takes longer than 30 seconds, RevPad tells you to try again instead of reporting that nothing was found.
 
 - On Windows, review checkpoints, notes and progress work when RevPad’s data folder has a long path, such as a portable copy inside nested folders.
