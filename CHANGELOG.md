@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Path completion on Windows works after a full-width space.
+
 - The list of related files on Windows keeps user and system includes in order and no longer repeats an include.
 
 - On Windows, following a Rust definition into another file no longer restarts rust-analyzer and reloads the project. Checkpoint comparisons also work in files opened this way.

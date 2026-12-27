@@ -35,6 +35,8 @@
 
 #include <chrono>
 #include <algorithm>
+#include <cctype>
+#include <cwctype>
 
 static HICON  LoadIconEx(HINSTANCE hInstance, LPCWSTR lpIconName, int iconWidth, int iconHeight)
 {
@@ -118,7 +120,12 @@ static std::unique_ptr<UINT[]> Icon2Image(HICON hIcon)
 
 static bool isAllowedBeforeDriveLetter(wchar_t c)
 {
-    return c == '\'' || c == '/' || c == '"' || c == '(' || c == '{' || c == '[' || std::isspace(c);
+    return c == '\'' || c == '/' || c == '"' || c == '(' || c == '{' || c == '[' || std::iswspace(c);
+}
+
+static bool isDriveLetter(wchar_t c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
 
 static bool getRawPath(const std::wstring& input, std::wstring& rawPathOut)
@@ -134,7 +141,7 @@ static bool getRawPath(const std::wstring& input, std::wstring& rawPathOut)
         return false;
     else if (lastOccurrence + 1 == input.size() || (input[lastOccurrence + 1] != L'\\' && input[lastOccurrence + 1] != L'/'))
         return false;
-    else if (!iswalpha(input[lastOccurrence - 1]))
+    else if (!isDriveLetter(input[lastOccurrence - 1]))
         return false;
     else if (lastOccurrence >= 2 && !isAllowedBeforeDriveLetter(input[lastOccurrence - 2]))
         return false;
@@ -276,7 +283,7 @@ void CAutoComplete::Init()
                 stringtok(values, keywordString, true, " ");
                 for (const auto& v : values)
                 {
-                    if (v.size() > 4 && std::isalpha(v[0]))
+                    if (v.size() > 4 && std::isalpha(static_cast<unsigned char>(v[0])))
                         acMap[v] = AutoCompleteType::Code;
                 }
             }
@@ -934,9 +941,10 @@ std::string CAutoComplete::SanitizeSnippetText(const std::string& text) const
     return sVal;
 }
 
-bool CAutoComplete::IsWordChar(int ch)
+bool CAutoComplete::IsWordChar(char ch)
 {
-    if (isalnum(ch))
+    // Bytes of UTF-8 characters are negative as char, which isalnum does not accept.
+    if (isalnum(static_cast<unsigned char>(ch)))
         return true;
     if (ch == '_')
         return true;
