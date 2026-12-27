@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, following a Rust definition into another file no longer restarts rust-analyzer and reloads the project. Checkpoint comparisons also work in files opened this way.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.

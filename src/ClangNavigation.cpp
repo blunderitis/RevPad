@@ -305,7 +305,7 @@ std::vector<ClangLocation> ClangNavigation::Lookup(const std::wstring& workspace
             auto pos = location.GetNamedObject(link ? L"targetSelectionRange" : L"range").GetNamedObject(L"start");
             const auto row = ClangProtocol::integer(pos.GetNamedNumber(L"line"));
             const auto col = ClangProtocol::integer(pos.GetNamedNumber(L"character"));
-            if (row && col) locations.push_back({fs::path(path).make_preferred().wstring(), *row, *col});
+            if (row && col) locations.push_back({ClangProtocol::matchDrive(fs::path(path).make_preferred().wstring(), workspace), *row, *col});
         };
         if (result.ValueType() == JsonValueType::Object) add(result.GetObject());
         if (result.ValueType() == JsonValueType::Array)

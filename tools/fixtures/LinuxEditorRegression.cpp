@@ -78,6 +78,11 @@ void checkCore()
         check(!length(headers), "Invalid clangd headers accepted");
     check(ClangProtocol::integer(0) == 0 && !ClangProtocol::integer(-1) && !ClangProtocol::integer(1.5) &&
           !ClangProtocol::integer(1e30), "Invalid source coordinates accepted");
+    check(ClangProtocol::matchDrive(L"c:\\p\\a.rs", L"C:\\p") == L"C:\\p\\a.rs" &&
+          ClangProtocol::matchDrive(L"C:\\p\\a.rs", L"c:\\p") == L"c:\\p\\a.rs" &&
+          ClangProtocol::matchDrive(L"c:\\p\\a.rs", L"D:\\p") == L"c:\\p\\a.rs" &&
+          ClangProtocol::matchDrive(L"\\\\server\\a.rs", L"C:\\p") == L"\\\\server\\a.rs" &&
+          ClangProtocol::matchDrive(L"", L"").empty(), "Definition path lost the workspace drive letter");
 
     using namespace std::string_view_literals;
     auto records = "R  dir/new\nfile\0old file\0 C copy\0original\0??  leading space\0"sv;
