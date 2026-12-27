@@ -1,0 +1,5 @@
+# Checks that REVPAD_SANITIZERS skips. Keep this to known problems in bundled libraries.
+
+# tinyexpr allocates nodes without their unused trailing parameters.
+[object-size]
+src:*/ext/tinyexpr/tinyexpr.c

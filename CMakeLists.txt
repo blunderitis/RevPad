@@ -5,6 +5,17 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
     message(FATAL_ERROR "Use RevPad.sln for the Windows build")
 endif()
 
+option(REVPAD_SANITIZERS "Build with Clang's AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(REVPAD_SANITIZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "REVPAD_SANITIZERS needs Clang")
+    endif()
+    # GTK calls signal handlers through a generic function type, which the function check rejects.
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=undefined
+        -fno-omit-frame-pointer "-fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/tools/SanitizerIgnore.txt")
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0 gmodule-no-export-2.0)
 
@@ -308,6 +319,8 @@ if(REVPAD_BUILD_TESTS)
         set_tests_properties(macos_editor macos_session PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
     else()
         add_dependencies(revpad_gtk_regression revpad_review_engine)
+        add_test(NAME review_session COMMAND revpad_review_regression "${engine_dir}/cppcheck")
+        set_tests_properties(review_session PROPERTIES TIMEOUT 90)
         add_test(NAME linux_review COMMAND revpad_gtk_regression --review)
         set_tests_properties(linux_review PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
         add_test(NAME linux_editor COMMAND revpad_gtk_regression)
@@ -318,5 +331,11 @@ if(REVPAD_BUILD_TESTS)
             set_tests_properties(linux_command_line PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
         endif()
         set_tests_properties(linux_editor linux_session PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
+    endif()
+    if(REVPAD_SANITIZERS)
+        # Instrumented code is slower. GTK and its libraries keep memory until exit, so leaks are not reported.
+        get_property(all_tests DIRECTORY PROPERTY TESTS)
+        set_tests_properties(${all_tests} PROPERTIES TIMEOUT 300
+            ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
     endif()
 endif()
