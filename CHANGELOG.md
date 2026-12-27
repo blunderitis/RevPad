@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updated Lexilla, which provides syntax highlighting, to version 5.6.0. It fixes reads outside memory in several languages, including when folding Abaqus files with non-ASCII text.
+- Highlight front matter in Markdown, triple-quoted strings in Pascal and backquoted strings in assembly.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.
