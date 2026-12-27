@@ -101,6 +101,19 @@ inline std::optional<int> integer(double value)
     return {};
 }
 
+// Servers can return c:\ for a file opened as C:\. RevPad compares paths
+// exactly, so keep the drive letter used by the workspace.
+inline std::wstring matchDrive(std::wstring path, const std::wstring& workspace)
+{
+    auto drive = [](const std::wstring& name) {
+        if (name.size() < 2 || name[1] != L':') return L'\0';
+        return name[0] >= L'a' && name[0] <= L'z' ? static_cast<wchar_t>(name[0] - L'a' + L'A') : name[0];
+    };
+    if (drive(path) && drive(path) == drive(workspace))
+        path[0] = workspace[0];
+    return path;
+}
+
 // The caller reads complete CRLF-delimited lines. A blank line ends the
 // header. EOF, duplicate lengths and partially parsed numbers fail closed.
 template<class ReadLine>

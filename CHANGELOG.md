@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, following a Rust definition into another file no longer restarts rust-analyzer and reloads the project. Checkpoint comparisons also work in files opened this way.
+
 - Fixed a buffer overflow when an `.editorconfig` property name has 200 or more characters.
 
 - Fixed a crash when opening a file in a folder whose `.editorconfig` has a section such as `[{a,b\}]`.

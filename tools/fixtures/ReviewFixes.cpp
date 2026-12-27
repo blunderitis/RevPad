@@ -1,3 +1,4 @@
+#include "../../src/ClangProtocol.h"
 #include "../../src/gtk/TextFormat.h"
 #include "../../src/gtk/DocumentFile.h"
 #include "../../src/gtk/Application.h"
@@ -391,6 +392,11 @@ int main()
         g_setenv(key, root.c_str(), true);
     try
     {
+        check(ClangProtocol::matchDrive(L"c:\\p\\a.rs", L"C:\\p") == L"C:\\p\\a.rs" &&
+              ClangProtocol::matchDrive(L"C:\\p\\a.rs", L"c:\\p") == L"c:\\p\\a.rs" &&
+              ClangProtocol::matchDrive(L"c:\\p\\a.rs", L"D:\\p") == L"c:\\p\\a.rs" &&
+              ClangProtocol::matchDrive(L"\\\\server\\a.rs", L"C:\\p") == L"\\\\server\\a.rs" &&
+              ClangProtocol::matchDrive(L"", L"").empty(), "Definition path lost the workspace drive letter");
         int error = 0;
         previewExpression(std::string(100000, ','), &error);
         check(error != 0, "preview limit");
