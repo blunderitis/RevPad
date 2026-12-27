@@ -1,0 +1,12 @@
+# Checks that REVPAD_SANITIZERS skips. Keep this to known problems in bundled libraries.
+
+# Folding non-ASCII Abaqus text reads outside a lookup table. Lexilla fixed this in November 2026,
+# so remove this entry when ext/lexilla is updated.
+[address]
+src:*/ext/lexilla/lexers/LexAbaqus.cxx
+[array-bounds]
+src:*/ext/lexilla/lexers/LexAbaqus.cxx
+
+# tinyexpr allocates nodes without their unused trailing parameters.
+[object-size]
+src:*/ext/tinyexpr/tinyexpr.c

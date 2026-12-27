@@ -186,6 +186,14 @@ cmake --build build/linux
 xvfb-run -a ctest --test-dir build/linux --output-on-failure
 ```
 
+To run the suite with Clang's AddressSanitizer and UndefinedBehaviorSanitizer, install `llvm` for readable stack traces and use a separate build. A sanitizer report fails the test. Known problems in bundled libraries are listed in `tools/SanitizerIgnore.txt`.
+
+```sh
+CC=clang CXX=clang++ cmake -S . -B build/sanitizers -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREVPAD_BUILD_TESTS=ON -DREVPAD_SANITIZERS=ON
+cmake --build build/sanitizers
+xvfb-run -a ctest --test-dir build/sanitizers --output-on-failure
+```
+
 To build the relocatable archive with the same Cppcheck revision as Windows, run `tools/BuildLinuxBundle.sh build/linux` after the CMake build.
 
 To install the executable, desktop entry, and application icons for your account, run `cmake --install build/linux --prefix "$HOME/.local"`.
