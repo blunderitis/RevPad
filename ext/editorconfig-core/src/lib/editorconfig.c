@@ -153,7 +153,9 @@ static int array_editorconfig_name_value_add(
 
 
     /* name_lwr is the lowercase property name */
-    strlwr(strncpy(name_lwr, name, sizeof(name_lwr)));
+    strncpy(name_lwr, name, sizeof(name_lwr) - 1);
+    name_lwr[sizeof(name_lwr) - 1] = '\0';
+    strlwr(name_lwr);
 
     name_value_pos = find_name_value_from_name(
             aenv->name_values, aenv->current_value_count, name_lwr);

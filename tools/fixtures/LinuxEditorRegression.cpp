@@ -425,6 +425,14 @@ void checkLanguageDetection(Scintilla::ScintillaCall& scratch)
 
 void checkProjectTools(const fs::path& home)
 {
+    // Only a sanitizer build notices if a long name overruns the parser's buffer.
+    const auto longNameDir = home / "long name";
+    fs::create_directories(longNameDir);
+    std::ofstream(longNameDir / ".editorconfig") << "root = true\n[*]\n" << std::string(250, 'A') << " = 1\ntab_width = 6\n";
+    auto* longNameFile = g_file_new_for_path((longNameDir / "main.cpp").c_str());
+    check(fileRules(longNameFile).tabWidth == 6, "A long EditorConfig property name broke the rules after it");
+    g_object_unref(longNameFile);
+
     // Exercise both early exits while the child is still producing output.
     auto* before = g_main_context_get_thread_default();
     for (bool cancel : {false, true})

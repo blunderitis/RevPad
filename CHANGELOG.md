@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed a buffer overflow when an `.editorconfig` property name has 200 or more characters.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.
