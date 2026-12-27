@@ -1,0 +1,12 @@
+src/main.cpp
+root = true
+[*]
+indent_style = space
+indent_size = 4 ; comment
+charset: utf-8
+[*.{c,cpp,h}]
+tab_width = 8
+[src/**/[!a-c]?.py]
+end_of_line = lf
+[Makefile]
+indent_style = tab

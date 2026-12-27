@@ -1,0 +1,7 @@
+21// line
+# line
+begin x = 0x1F + 1.5e-3
+  if "text" == @word $var @@mark
+End
+/* block
+*/

@@ -194,6 +194,17 @@ cmake --build build/sanitizers
 xvfb-run -a ctest --test-dir build/sanitizers --output-on-failure
 ```
 
+Optional libFuzzer targets feed random input to RevPad's own lexers and the EditorConfig parser. They are off by default and do not run in CI. Each stops at the first problem and saves the input that caused it in the current folder. Pass that file to the target as its only argument to reproduce the problem. Leak checks are off for EditorConfig, because the library leaks a little memory on every syntax error. The `corpus` folders keep useful inputs for the next run.
+
+```sh
+CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREVPAD_SANITIZERS=ON -DREVPAD_BUILD_FUZZERS=ON
+cmake --build build/fuzz --target revpad_fuzzers
+cd build/fuzz
+mkdir -p corpus/lexers corpus/editorconfig
+./revpad_fuzz_lexers corpus/lexers ../../tools/fuzz/seeds/lexers -max_total_time=600 -timeout=10
+./revpad_fuzz_editorconfig corpus/editorconfig ../../tools/fuzz/seeds/editorconfig -max_total_time=600 -timeout=10
+```
+
 To build the relocatable archive with the same Cppcheck revision as Windows, run `tools/BuildLinuxBundle.sh build/linux` after the CMake build.
 
 To install the executable, desktop entry, and application icons for your account, run `cmake --install build/linux --prefix "$HOME/.local"`.
