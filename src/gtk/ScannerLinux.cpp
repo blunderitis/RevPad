@@ -113,6 +113,7 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
 bool skipDirectory(const fs::path& path) { return fs::is_symlink(path); }
 bool samePath(const fs::path& left, const fs::path& right) { return left == right; }
 void makeWritable(const fs::path& path) { fs::permissions(path, fs::perms::owner_write, fs::perm_options::add); }
+fs::path longPath(const fs::path& path) { return path; }
 std::wstring displayPath(const fs::path& path) { return Wide(path.string()); }
 
 std::string fingerprint(const std::string& value)

@@ -52,6 +52,7 @@
 
 # Linux CMake build products
 /build/linux/
+/build/sanitizers/
 
 # macOS CMake build products
 /build/macos/

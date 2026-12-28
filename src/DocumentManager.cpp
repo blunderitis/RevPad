@@ -418,12 +418,10 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
     DWORD lenFile                 = 0;
     size_t carry = 0;
     bool  bFirst                  = true;
-    bool  preferUtf8              = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingutf8overansi", 0) != 0;
+    bool  preferUtf8              = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingutf8overansi", 1) != 0;
     bool  useCed                  = CIniSettings::Instance().GetInt64(L"Defaults", L"useCED", 1) != 0;
     bool  ignoreUnreliable        = CIniSettings::Instance().GetInt64(L"Defaults", L"ignoreUnreliableEncDetection", 0) != 0;
-    bool  inconclusive            = false;
-    bool  encodingSet             = encoding != -1;
-    int   skip                    = 0;
+    bool encodingSet = encoding != -1;
     do
     {
         const DWORD requested = static_cast<DWORD>((std::min)(remaining, ReadBlockSize - static_cast<unsigned long long>(carry)));
@@ -433,13 +431,28 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         remaining -= lenFile;
         lenFile += static_cast<DWORD>(carry);
 
-        if ((!encodingSet) || (inconclusive && encoding == CP_ACP))
+        if (!encodingSet)
         {
-            encoding = GetCodepageFromBuf(m_data + skip, lenFile - skip, doc.m_bHasBOM, inconclusive, skip);
-            if (inconclusive || encoding == CP_ACP)
+            bool inconclusive = false;
+            int missing = 0;
+            encoding = GetCodepageFromBuf(m_data, static_cast<int>(lenFile), doc.m_bHasBOM, inconclusive, missing);
+            if (!bFirst)
             {
-                if (inconclusive && encoding == CP_ACP)
-                    encoding = CP_UTF8;
+                // A byte-order mark is special only at offset zero.
+                doc.m_bHasBOM = false;
+                if (encoding != CP_ACP) encoding = CP_UTF8;
+            }
+            // Do not settle on an encoding until a block contains non-ASCII text.
+            const bool ascii = inconclusive && std::all_of(m_data, m_data + lenFile,
+                [](unsigned char ch) { return ch < 0x80; });
+            encodingSet = !ascii;
+            if (ascii)
+                encoding = preferUtf8 ? CP_UTF8 : static_cast<int>(GetACP());
+            else if (inconclusive && ((remaining && missing) ||
+                     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, m_data, static_cast<int>(lenFile), nullptr, 0)))
+                encoding = CP_UTF8; // Split character or a short final block after an ASCII prefix.
+            else if (encoding == CP_ACP)
+            {
                 if (useCed)
                 {
                     int  bytesConsumed = 0;
@@ -474,10 +487,8 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
                     }
                 }
             }
+            if (encoding == 20127) encoding = CP_UTF8;
         }
-        if (!encodingSet && encoding == 20127)
-            encoding = CP_UTF8;
-        encodingSet = true;
         doc.m_encoding = encoding;
         std::string_view bytes(m_data, lenFile);
         const auto mark = WindowsEncoding::Bom(encoding);
@@ -486,7 +497,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
             doc.m_bHasBOM = true;
             bytes.remove_prefix(mark.size());
         }
-        if (!WindowsEncoding::Decode(encoding, bytes, remaining == 0, text, carry))
+        if (!WindowsEncoding::Decode(encodingSet ? encoding : CP_UTF8, bytes, remaining == 0, text, carry))
             return failLoad(ERROR_NO_UNICODE_TRANSLATION);
         if (doc.m_format == EOLFormat::Unknown_Format)
             doc.m_format = SenseEOLFormat(text.data(), static_cast<DWORD>(text.size()));
@@ -503,9 +514,6 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         CompareFileTime(&fi.ftLastWriteTime, &finalInfo.ftLastWriteTime) ||
         fi.nFileSizeHigh != finalInfo.nFileSizeHigh || fi.nFileSizeLow != finalInfo.nFileSizeLow)
         return failLoad(ERROR_REVISION_MISMATCH);
-
-    if (preferUtf8 && inconclusive && doc.m_encoding == CP_ACP)
-        doc.m_encoding = CP_UTF8;
 
     if (doc.m_format == EOLFormat::Unknown_Format)
         doc.m_format = EOLFormat::Win_Format;
@@ -581,6 +589,7 @@ bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) cons
         doc.m_bHasBOM = doc.m_bHasBOMSaving;
         doc.m_bHasBOMSaving = false;
     }
+    if (WindowsEncoding::RequiresBom(doc.m_encoding)) doc.m_bHasBOM = true;
     return true;
 }
 

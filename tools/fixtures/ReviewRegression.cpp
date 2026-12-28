@@ -10,6 +10,17 @@ namespace fs = std::filesystem;
 static void checkSession()
 {
     ReviewPlatform::TempDirectory temp;
+    // Checkpoints use nested hashes. Start from a folder that takes them past the
+    // traditional Windows path limit, whatever the length of the temporary path.
+    struct DataDirectory
+    {
+        fs::path path;
+        ~DataDirectory()
+        {
+            std::error_code ec;
+            fs::remove_all(ReviewPlatform::longPath(path), ec);
+        }
+    } data{temp.path / std::string(120, 'd')};
     const auto repo = temp.path / "repo";
     auto folder = repo / "some source";
     fs::create_directories(folder);
@@ -40,7 +51,7 @@ static void checkSession()
     save(folder / "new.rs", "fn main() {}\n");
     save(folder / "extra.ignored", "ignored");
     fs::remove(second);
-    Review::Session review(folder, temp.path);
+    Review::Session review(folder, data.path);
     auto files = review.changes(stop);
     auto name = path.filename();
     if (files.size() != 3 || files.at(name).added != 2 || files.at(name).removed != 1 ||
@@ -65,7 +76,7 @@ static void checkSession()
         throw std::runtime_error("Staged changes mixed with later edits");
     review.select(Review::Mode::Working);
     review.mark(name, files.at(name), true);
-    Review::Session reopened(folder, temp.path);
+    Review::Session reopened(folder, data.path);
     if (!reopened.changes(stop).at(name).reviewed)
         throw std::runtime_error("Review progress did not survive reopening");
     review.note(name, 2, "A \"local\" comment");

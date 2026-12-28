@@ -26,6 +26,10 @@ int wmain()
         return ERROR_DISK_FULL;
     }) == ERROR_DISK_FULL);
     assert(readBytes(path) == original);
+    assert(WindowsEncoding::CheckEncoding("caf\xc3\xa9", 1252, 16) == ERROR_SUCCESS);
+    assert(WindowsEncoding::CheckEncoding("\xc5\x81", 1252, 16) == ERROR_NO_UNICODE_TRANSLATION);
+    assert(WindowsEncoding::CheckEncoding("\xc5\x81", CP_UTF8, 16) == ERROR_SUCCESS);
+    assert(readBytes(path) == original);
     assert(save("0123456789abcdef\xc5\x81", 1252) != 0);
     assert(readBytes(path) == original);
     assert(save("data", 999999) != 0);
@@ -65,5 +69,27 @@ int wmain()
     size_t carry = 0;
     assert(!WindowsEncoding::Decode(932, "\x82", true, decoded, carry));
     assert(!WindowsEncoding::Decode(1200, "\x01", true, decoded, carry));
+    assert(!WindowsFile::Replace(path.wstring(), [](HANDLE file) {
+        return WindowsEncoding::Encode(file, "\xf0\x9f\x8c\x99" "ab", 12000, false, 16);
+    }));
+    assert(readBytes(path) == std::string("\xff\xfe\0\0\x19\xf3\x01\0a\0\0\0b\0\0\0", 16));
+    for (const int page : {65000, 54936, 932})
+    {
+        if (!IsValidCodePage(page)) continue;
+        const std::string sample = std::string(15, 'a') + "\xe6\x97\xa5" + (page == 932 ? "" : "\xf0\x9f\x8c\x99");
+        assert(WindowsEncoding::CheckEncoding(sample, page, 16) == ERROR_SUCCESS);
+        assert(!save(sample, page));
+        const auto bytes = readBytes(path);
+        assert(!bytes.empty());
+        assert(WindowsEncoding::Decode(page, bytes, true, decoded, carry) && !carry && decoded == sample);
+        if (page == 65000) continue;
+        for (size_t split = 15; split < bytes.size(); ++split)
+        {
+            std::string first, second;
+            assert(WindowsEncoding::Decode(page, bytes.substr(0, split), false, first, carry));
+            assert(WindowsEncoding::Decode(page, bytes.substr(split - carry), true, second, carry));
+            assert(first + second == sample && !carry);
+        }
+    }
     fs::remove(path);
 }

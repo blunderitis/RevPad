@@ -58,7 +58,9 @@ CCmdFunctions::CCmdFunctions(void* obj)
         m_bRunThread = true;
         try
         {
-            m_thread = std::thread(&CCmdFunctions::ThreadFunc, this);
+            // The settings are not locked, so read them before the thread starts.
+            const bool autoComplete = settings.GetInt64(L"View", L"autocomplete", 1) != 0;
+            m_thread = std::thread(&CCmdFunctions::ThreadFunc, this, autoComplete);
         }
         catch (const std::system_error&)
         {
@@ -463,10 +465,8 @@ void CCmdFunctions::SetWorkTimer(int ms) const
     SetTimer(GetHwnd(), m_timerID, ms, nullptr);
 }
 
-void CCmdFunctions::ThreadFunc()
+void CCmdFunctions::ThreadFunc(bool bAutoComplete)
 {
-    bool bAutoComplete = CIniSettings::Instance().GetInt64(L"View", L"autocomplete", 1) != 0;
-
     do
     {
         WorkItem work;

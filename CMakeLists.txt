@@ -5,6 +5,25 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
     message(FATAL_ERROR "Use RevPad.sln for the Windows build")
 endif()
 
+option(REVPAD_SANITIZERS "Build with Clang's AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(REVPAD_SANITIZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "REVPAD_SANITIZERS needs Clang")
+    endif()
+    # GTK calls signal handlers through a generic function type, which the function check rejects.
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=undefined
+        -fno-omit-frame-pointer "-fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/tools/SanitizerIgnore.txt")
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+option(REVPAD_BUILD_FUZZERS "Build libFuzzer targets for local use" OFF)
+if(REVPAD_BUILD_FUZZERS)
+    if(APPLE OR NOT REVPAD_SANITIZERS)
+        message(FATAL_ERROR "REVPAD_BUILD_FUZZERS needs Linux and REVPAD_SANITIZERS=ON")
+    endif()
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0 gmodule-no-export-2.0)
 
@@ -50,7 +69,7 @@ add_library(lexilla STATIC ${lex_sources} ${lex}/src/Lexilla.cxx
     src/CustomLexers/LexSimple.cxx
     src/CustomLexers/LexLog.cxx
     src/CustomLexers/LexSnippets.cxx)
-target_compile_features(lexilla PUBLIC cxx_std_17)
+target_compile_features(lexilla PUBLIC cxx_std_20)
 target_include_directories(lexilla PUBLIC ${lex}/include PRIVATE ${lex}/lexlib ${sci}/include)
 
 # Build the bundled EditorConfig core with its Linux configuration.
@@ -77,7 +96,8 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/LanguageData.inc
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/LinuxLanguageData.py
             ${CMAKE_CURRENT_SOURCE_DIR}/src/res/Properties.ini ${CMAKE_CURRENT_SOURCE_DIR}/src/res/AutoComplete.ini
             ${CMAKE_CURRENT_SOURCE_DIR}/src/res/darktheme.ini ${CMAKE_CURRENT_BINARY_DIR}/LanguageData.inc
-    DEPENDS tools/LinuxLanguageData.py src/res/Properties.ini src/res/AutoComplete.ini src/res/darktheme.ini
+    DEPENDS tools/LinuxLanguageData.py src/res/Properties.ini src/res/LexerStyles1-67.ini
+            src/res/LexerStyles68Plus.ini src/res/AutoComplete.ini src/res/darktheme.ini
     VERBATIM)
 # Only parameterless editing messages can be invoked by a keyboard shortcut.
 set(scintilla_iface ${CMAKE_CURRENT_SOURCE_DIR}/ext/scintilla/include/Scintilla.iface)
@@ -276,6 +296,9 @@ target_link_libraries(revpad PRIVATE revpad_app)
 option(REVPAD_BUILD_TESTS "Build GTK editor regression tests" OFF)
 if(REVPAD_BUILD_TESTS)
     enable_testing()
+    add_executable(revpad_windows_rules tools/fixtures/WindowsRules.cpp)
+    target_compile_features(revpad_windows_rules PRIVATE cxx_std_20)
+    add_test(NAME windows_rules COMMAND revpad_windows_rules)
     add_executable(revpad_review_regression tools/fixtures/ReviewRegression.cpp)
     target_include_directories(revpad_review_regression PRIVATE src/Review)
     target_link_libraries(revpad_review_regression PRIVATE revpad_app)
@@ -285,6 +308,15 @@ if(REVPAD_BUILD_TESTS)
     set_tests_properties(review_fixes PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
     add_executable(revpad_gtk_regression tools/fixtures/LinuxEditorRegression.cpp)
     target_link_libraries(revpad_gtk_regression PRIVATE revpad_app lexilla)
+    add_executable(revpad_fake_rust_analyzer tools/fixtures/FakeRustAnalyzer.cpp)
+    target_compile_features(revpad_fake_rust_analyzer PRIVATE cxx_std_20)
+    set_target_properties(revpad_fake_rust_analyzer PROPERTIES OUTPUT_NAME rust-analyzer
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fixtures")
+    add_executable(revpad_loading_test tools/fixtures/LanguageServerLoading.cpp)
+    target_link_libraries(revpad_loading_test PRIVATE revpad_app)
+    add_dependencies(revpad_loading_test revpad_fake_rust_analyzer)
+    add_test(NAME language_server_loading COMMAND revpad_loading_test)
+    set_tests_properties(language_server_loading PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
     add_test(NAME editor_core COMMAND revpad_gtk_regression --core)
     add_test(NAME image_comparison COMMAND revpad_gtk_regression --images)
     set_tests_properties(image_comparison PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
@@ -299,6 +331,8 @@ if(REVPAD_BUILD_TESTS)
         set_tests_properties(macos_editor macos_session PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
     else()
         add_dependencies(revpad_gtk_regression revpad_review_engine)
+        add_test(NAME review_session COMMAND revpad_review_regression "${engine_dir}/cppcheck")
+        set_tests_properties(review_session PROPERTIES TIMEOUT 90)
         add_test(NAME linux_review COMMAND revpad_gtk_regression --review)
         set_tests_properties(linux_review PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
         add_test(NAME linux_editor COMMAND revpad_gtk_regression)
@@ -310,4 +344,23 @@ if(REVPAD_BUILD_TESTS)
         endif()
         set_tests_properties(linux_editor linux_session PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)
     endif()
+    if(REVPAD_SANITIZERS)
+        # Instrumented code is slower. GTK and its libraries keep memory until exit, so leaks are not reported.
+        get_property(all_tests DIRECTORY PROPERTY TESTS)
+        set_tests_properties(${all_tests} PROPERTIES TIMEOUT 300
+            ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=print_stacktrace=1")
+    endif()
+endif()
+
+if(REVPAD_BUILD_FUZZERS)
+    add_executable(revpad_fuzz_lexers tools/fuzz/FuzzLexers.cpp)
+    target_include_directories(revpad_fuzz_lexers PRIVATE ${sci}/src ${lex}/lexlib)
+    target_link_libraries(revpad_fuzz_lexers PRIVATE lexilla scintilla_gtk)
+    add_executable(revpad_fuzz_editorconfig tools/fuzz/FuzzEditorConfig.cpp)
+    target_link_libraries(revpad_fuzz_editorconfig PRIVATE editorconfig)
+    foreach(target revpad_fuzz_lexers revpad_fuzz_editorconfig)
+        target_compile_features(${target} PRIVATE cxx_std_20)
+        target_link_options(${target} PRIVATE -fsanitize=fuzzer)
+    endforeach()
+    add_custom_target(revpad_fuzzers DEPENDS revpad_fuzz_lexers revpad_fuzz_editorconfig)
 endif()

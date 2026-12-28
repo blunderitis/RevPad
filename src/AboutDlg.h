@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #pragma once
+#include "UpdateCheck.h"
 #include "BaseDialog.h"
 #include "hyperlink.h"
 
@@ -35,6 +36,7 @@ protected:
     bool             PreTranslateMessage(MSG* pMsg) override;
 
 private:
+    UpdateCheck m_updateCheck;
     HWND         m_hParent;
     HWND         m_hHiddenWnd;
     CHyperLink   m_link;

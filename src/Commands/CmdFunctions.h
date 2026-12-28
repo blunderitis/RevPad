@@ -70,7 +70,7 @@ private:
     void    InvalidateFunctionsSource();
     void    PopulateFunctions(IUICollectionPtr& collection);
     void    SetWorkTimer(int ms) const;
-    void    ThreadFunc();
+    void    ThreadFunc(bool bAutoComplete);
 
 private:
     size_t                                                           m_autoScanLimit;

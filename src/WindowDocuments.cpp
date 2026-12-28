@@ -18,6 +18,8 @@
 #include "stdafx.h"
 #include "MainWindow.h"
 #include "Whitespace.h"
+#include "WindowsEncoding.h"
+#include "FormatMessageWrapper.h"
 #include "SchemeEditor.h"
 #include "Review/Editor.h"
 #include "Review/Scanner.h"
@@ -273,6 +275,32 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs, bool overwrite)
             CDocumentManager::UpdateFileTime(pending, false);
         }
         editor.SetStatus(Scintilla::Status::Ok);
+        if (editor.DocPointer() != target) return false;
+        const auto page = pending.m_encodingSaving == -1 ? pending.m_encoding : pending.m_encodingSaving;
+        const auto length = editor.Length();
+        const auto* data = static_cast<const char*>(editor.CharacterPointer());
+        if (!data || length < 0) return false;
+        const auto error = WindowsEncoding::CheckEncoding({data, static_cast<size_t>(length)}, page, WriteBlockSize);
+        if (error == ERROR_NO_UNICODE_TRANSLATION)
+        {
+            const auto revision = m_overlayVersion;
+            const auto undo = editor.UndoCurrent();
+            if (MessageBoxW(*this, L"Some characters cannot be saved in this encoding. Save as UTF-8 instead?",
+                            destination.c_str(), MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+                return false;
+            if (!stillOpen() || doc.m_path != originalPath || editor.DocPointer() != target ||
+                m_overlayVersion != revision || editor.UndoCurrent() != undo || editor.Length() != length ||
+                doc.m_encoding != pending.m_encoding || doc.m_encodingSaving != pending.m_encodingSaving)
+                return false;
+            pending.m_encodingSaving = CP_UTF8;
+            pending.m_bHasBOMSaving = false;
+        }
+        else if (error)
+        {
+            CFormatMessageWrapper message(error);
+            MessageBoxW(*this, message, destination.c_str(), MB_ICONERROR);
+            return false;
+        }
         if (editor.DocPointer() != target || !PrepareSave(editor, doc)) return false;
         bool bTabMoved = false;
         if (!m_docManager.SaveFile(*this, pending, bTabMoved) || !stillOpen())

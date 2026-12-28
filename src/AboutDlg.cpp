@@ -57,6 +57,10 @@ LRESULT CAboutDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
             SetFocus(GetDlgItem(hwndDlg, IDOK));
         }
             return FALSE;
+        case WM_TIMER:
+            if (wParam != UpdateCheck::timer) return FALSE;
+            m_updateCheck.poll(hwndDlg);
+            return TRUE;
         case WM_COMMAND:
             return DoCommand(LOWORD(wParam));
         default:
@@ -75,16 +79,10 @@ LRESULT CAboutDlg::DoCommand(int id)
             break;
         case IDC_UPDATECHECK:
         {
-            bool bNewer = CAppUtils::CheckForUpdate(true);
-            if (bNewer)
-            {
-                CAppUtils::ShowUpdateAvailableDialog(*this);
-            }
+            if (m_updateCheck.start(*this, true))
+                EnableWindow(GetDlgItem(*this, IDC_UPDATECHECK), FALSE);
             else
-            {
-                ResString sNoUpdate(g_hRes, IDS_NOUPDATES);
-                MessageBox(*this, sNoUpdate, L"RevPad", MB_ICONINFORMATION);
-            }
+                MessageBoxW(*this, L"Could not start the update check.", L"RevPad", MB_ICONWARNING);
         }
         break;
     }

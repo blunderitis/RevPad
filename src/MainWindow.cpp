@@ -810,9 +810,6 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             }
             return TRUE;
         }
-        case WM_UPDATEAVAILABLE:
-            CAppUtils::ShowUpdateAvailableDialog(*this);
-            break;
         case WM_AFTERINIT:
             HandleAfterInit();
             break;
@@ -934,6 +931,9 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
                 CCommandHandler::Instance().OnTimer(static_cast<UINT>(wParam));
             switch (wParam)
             {
+                case UpdateCheck::timer:
+                    m_updateCheck.poll(*this);
+                    break;
                 case schemePollTimer:
                     PollScheme();
                     break;

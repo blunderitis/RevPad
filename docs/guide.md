@@ -55,7 +55,7 @@ Hover over the Git gutter beside a saved line for its author, date, commit, and 
 | Language | Server | Project setup |
 | --- | --- | --- |
 | C/C++ | [clangd](https://clangd.llvm.org/) | Provide `compile_commands.json` and SDK headers. Ctrl+hover also previews a definition. |
-| Rust | [rust-analyzer](https://rust-analyzer.github.io/book/installation.html) | Open a Cargo project. The first lookup can take a moment while Cargo metadata loads. RevPad disables build scripts and procedural macros during navigation, so generated code may be missing. |
+| Rust | [rust-analyzer](https://rust-analyzer.github.io/book/installation.html) | Open a Cargo project. Lookups wait up to 30 seconds while rust-analyzer loads the project. If it needs longer, RevPad says so and loading continues, so you can try again. RevPad disables build scripts and procedural macros during navigation, so generated code may be missing. |
 | Go | [gopls](https://go.dev/gopls/) | Open a module with `go.mod` or a workspace with `go.work`. |
 
 **Reopen saved tabs.** By default, RevPad reopens files from your previous session and selects the tab you were using. Files that no longer exist are skipped. To disable this, open **Preferences**, search for **Reopen Saved Tabs on Startup**, and clear the checkbox. You can still use **Other > Load Last Session**. Workspace restoration and draft recovery are independent of this setting.
@@ -184,6 +184,25 @@ To run the Linux regression suite, install Git and ripgrep, then build with test
 cmake -S . -B build/linux -DREVPAD_BUILD_TESTS=ON
 cmake --build build/linux
 xvfb-run -a ctest --test-dir build/linux --output-on-failure
+```
+
+To run the suite with Clang's AddressSanitizer and UndefinedBehaviorSanitizer, install `llvm` for readable stack traces and use a separate build. A sanitizer report fails the test. Known problems in bundled libraries are listed in `tools/SanitizerIgnore.txt`.
+
+```sh
+CC=clang CXX=clang++ cmake -S . -B build/sanitizers -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREVPAD_BUILD_TESTS=ON -DREVPAD_SANITIZERS=ON
+cmake --build build/sanitizers
+xvfb-run -a ctest --test-dir build/sanitizers --output-on-failure
+```
+
+Optional libFuzzer targets feed random input to RevPad's own lexers and the EditorConfig parser. They are off by default and do not run in CI. Each stops at the first problem and saves the input that caused it in the current folder. Pass that file to the target as its only argument to reproduce the problem. Leak checks are off for EditorConfig, because the library leaks a little memory on every syntax error. The `corpus` folders keep useful inputs for the next run.
+
+```sh
+CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREVPAD_SANITIZERS=ON -DREVPAD_BUILD_FUZZERS=ON
+cmake --build build/fuzz --target revpad_fuzzers
+cd build/fuzz
+mkdir -p corpus/lexers corpus/editorconfig
+./revpad_fuzz_lexers corpus/lexers ../../tools/fuzz/seeds/lexers -max_total_time=600 -timeout=10
+./revpad_fuzz_editorconfig corpus/editorconfig ../../tools/fuzz/seeds/editorconfig -max_total_time=600 -timeout=10
 ```
 
 To build the relocatable archive with the same Cppcheck revision as Windows, run `tools/BuildLinuxBundle.sh build/linux` after the CMake build.

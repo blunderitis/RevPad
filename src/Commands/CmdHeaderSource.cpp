@@ -1071,28 +1071,9 @@ bool CCmdHeaderSource::GetIncludes(const CDocument& doc, CScintillaWnd& edit, st
             includes.push_back(RelatedFileItem(filename, includeType));
         }
     }
-    // Sort the list putting user includes before system includes. Remove duplicates.
-    // A duplicate is an include with the same name and type as another in the list.
-    std::sort(includes.begin(), includes.end(), [](const RelatedFileItem& a, const RelatedFileItem& b) -> bool {
-        // Put user before system includes.
-        if (a.type == RelatedType::SystemInclude && b.type == RelatedType::UserInclude)
-            return false;
-        // Within the same type, sort by name.
-        // don't use PathCompare since we're sorting to show in an UI
-        // and PathCompare should not use StrCmpLogicalW because it's not
-        // necessary and stricmp is faster.
-        return StrCmpLogicalW(a.path.c_str(), b.path.c_str()) < 0;
-    });
-
-    // Remove any includes that have the same path and include type, they
-    // have to result in the same path found.
-    auto newEnd = std::unique(includes.begin(), includes.end(),
-                              [](const RelatedFileItem& a, const RelatedFileItem& b) {
-                                  return (a.type == b.type &&
-                                          CPathUtils::PathCompare(a.path, b.path) == 0);
-                              });
-    // Really remove them.
-    includes.erase(newEnd, includes.end());
+    sortIncludes(includes,
+        [](const auto& a, const auto& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; },
+        [](const auto& a, const auto& b) { return CPathUtils::PathCompare(a, b) == 0; });
     return true;
 }
 

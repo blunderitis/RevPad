@@ -154,17 +154,23 @@ void CLexStyles::ParseStyle(
 void CLexStyles::Load()
 {
     std::lock_guard lock(access);
+    std::vector<std::tuple<std::unique_ptr<CSimpleIni>, bool>> inis;
+    // Load the language mappings and both lexer ID ranges as one set of defaults.
+    std::string defaults;
+    for (const int resource : {IDR_LEXSTYLES, IDR_LEXSTYLES_LOW, IDR_LEXSTYLES_HIGH})
+    {
+        DWORD size = 0;
+        const auto* data = CAppUtils::GetResourceData(L"config", resource, size);
+        if (!data || !size) return;
+        if (!defaults.empty()) defaults += '\n';
+        defaults.append(data, size);
+    }
+    auto builtIn = std::make_unique<CSimpleIni>();
+    builtIn->SetUnicode();
+    if (builtIn->LoadFile(defaults.data(), defaults.size()) < 0) return;
+    inis.emplace_back(std::move(builtIn), false);
     lexDetectStrings.clear();
     m_defaultLexers.clear();
-    std::vector<std::tuple<std::unique_ptr<CSimpleIni>, bool>> inis;
-    DWORD                                                      resLen  = 0;
-    const char*                                                resData = CAppUtils::GetResourceData(L"config", IDR_LEXSTYLES, resLen);
-    if (resData != nullptr)
-    {
-        inis.push_back(std::make_tuple(std::make_unique<CSimpleIni>(), false));
-        std::get<0>(inis.back())->SetUnicode();
-        std::get<0>(inis.back())->LoadFile(resData, resLen);
-    }
 
     CDirFileEnum enumerator(CAppUtils::GetDataPath());
     bool         bIsDir = false;

@@ -53,6 +53,8 @@
 #define IDS_LANGUAGE_DOWNLOADFAILED     139
 #define IDR_CONFIG1                     140
 #define IDR_LEXSTYLES                   140
+#define IDR_LEXSTYLES_LOW               259
+#define IDR_LEXSTYLES_HIGH              260
 #define IDS_LANGUAGE_DOWNLOADOK         140
 #define IDR_SHORTCUTS                   141
 #define IDS_LANGUAGE_DOWNLOADFAILEDFILE 141
@@ -422,7 +424,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NO_MFC                     1
-#define _APS_NEXT_RESOURCE_VALUE        259
+#define _APS_NEXT_RESOURCE_VALUE        261
 #define _APS_NEXT_COMMAND_VALUE         32773
 #define _APS_NEXT_CONTROL_VALUE         1143
 #define _APS_NEXT_SYMED_VALUE           110

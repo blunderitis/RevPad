@@ -1,3 +1,5 @@
+#include "../../src/ClangProtocol.h"
+#include "../../src/gtk/TextFormat.h"
 #include "../../src/gtk/DocumentFile.h"
 #include "../../src/gtk/Application.h"
 #include "../../src/gtk/EditorTab.h"
@@ -36,6 +38,38 @@ static std::string readBytes(const fs::path& file)
 {
     std::ifstream input(file, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(input), {});
+}
+
+static void editorConfig(const fs::path& home)
+{
+    // Only a sanitizer build notices if a long name overruns the parser's buffer.
+    const auto longNameDir = home / "long name";
+    fs::create_directories(longNameDir);
+    std::ofstream(longNameDir / ".editorconfig") << "root = true\n[*]\n" << std::string(250, 'A') << " = 1\ntab_width = 6\n";
+    auto* longNameFile = g_file_new_for_path((longNameDir / "main.cpp").c_str());
+    check(fileRules(longNameFile).tabWidth == 6, "A long EditorConfig property name broke the rules after it");
+    g_object_unref(longNameFile);
+
+    // A semicolon after the UTF-8 byte 0xa0 is not a comment delimiter.
+    const auto unicode = home / "日Łא";
+    fs::create_directories(unicode);
+    std::ofstream(unicode / ".editorconfig") << "root = true\n[à;b.cpp]\ncharset = utf-8-bom\ntab_width = 5\n";
+    auto* source = g_file_new_for_path((unicode / "à;b.cpp").c_str());
+    const auto rules = fileRules(source);
+    g_object_unref(source);
+    check(rules.tabWidth == 5 && rules.encoding == Encoding::Utf8Bom, "Unicode EditorConfig path or section lost");
+
+    // The escaped brace leaves the list open. The parser used to crash on it.
+    const auto braceDir = home / "braces";
+    fs::create_directories(braceDir);
+    std::ofstream(braceDir / ".editorconfig") << "root = true\n[{a,b\\}]\ntab_width = 3\n[*.cpp]\ntab_width = 6\n";
+    auto braceWidth = [&](const char* name) {
+        auto* file = g_file_new_for_path((braceDir / name).c_str());
+        auto width = fileRules(file).tabWidth;
+        g_object_unref(file);
+        return width;
+    };
+    check(braceWidth("main.cpp") == 6 && braceWidth("{a,b}") == 3, "EditorConfig mishandled an escaped closing brace");
 }
 
 static void files(const fs::path& root)
@@ -367,6 +401,11 @@ int main()
         g_setenv(key, root.c_str(), true);
     try
     {
+        check(ClangProtocol::matchDrive(L"c:\\p\\a.rs", L"C:\\p") == L"C:\\p\\a.rs" &&
+              ClangProtocol::matchDrive(L"C:\\p\\a.rs", L"c:\\p") == L"c:\\p\\a.rs" &&
+              ClangProtocol::matchDrive(L"c:\\p\\a.rs", L"D:\\p") == L"c:\\p\\a.rs" &&
+              ClangProtocol::matchDrive(L"\\\\server\\a.rs", L"C:\\p") == L"\\\\server\\a.rs" &&
+              ClangProtocol::matchDrive(L"", L"").empty(), "Definition path lost the workspace drive letter");
         int error = 0;
         previewExpression(std::string(100000, ','), &error);
         check(error != 0, "preview limit");
@@ -375,6 +414,7 @@ int main()
         std::ofstream(root / "b.h") << "\n";
         std::ofstream(root / "includes.cpp") << "#import \"a.h\"\n#include_next \"b.h\"\n";
         check(Includes::Scan(root, root / "includes.cpp", {}, false).edges.size() == 2, "include graph");
+        editorConfig(root);
         files(root);
         git(root);
         if (!gtk_init_check(nullptr, nullptr)) return 77;

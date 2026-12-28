@@ -422,6 +422,9 @@
     <ClCompile Include="..\lexilla\lexers\LexEScript.cxx">
       <Filter>Lexilla\lexers</Filter>
     </ClCompile>
+    <ClCompile Include="..\lexilla\lexers\LexEscSeq.cxx">
+      <Filter>Lexilla\lexers</Filter>
+    </ClCompile>
     <ClCompile Include="..\lexilla\lexers\LexFlagship.cxx">
       <Filter>Lexilla\lexers</Filter>
     </ClCompile>
@@ -590,6 +593,9 @@
     <ClCompile Include="..\lexilla\lexers\LexScriptol.cxx">
       <Filter>Lexilla\lexers</Filter>
     </ClCompile>
+    <ClCompile Include="..\lexilla\lexers\LexSINEX.cxx">
+      <Filter>Lexilla\lexers</Filter>
+    </ClCompile>
     <ClCompile Include="..\lexilla\lexers\LexSmalltalk.cxx">
       <Filter>Lexilla\lexers</Filter>
     </ClCompile>
@@ -618,6 +624,9 @@
       <Filter>Lexilla\lexlib</Filter>
     </ClCompile>
     <ClCompile Include="..\lexilla\lexlib\LexerSimple.cxx">
+      <Filter>Lexilla\lexlib</Filter>
+    </ClCompile>
+    <ClCompile Include="..\lexilla\lexlib\OptionSet.cxx">
       <Filter>Lexilla\lexlib</Filter>
     </ClCompile>
     <ClCompile Include="..\lexilla\lexlib\PropSetSimple.cxx">

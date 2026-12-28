@@ -5,9 +5,16 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
+#include <new>
 
 namespace WindowsEncoding
 {
+inline bool RequiresBom(int page)
+{
+    // RevPad needs a signature to recognize UTF-32 on reopen.
+    return page == 12000 || page == 12001;
+}
+
 inline std::string_view Bom(int page)
 {
     switch (page)
@@ -68,6 +75,13 @@ inline bool Decode(int page, std::string_view bytes, bool last, std::string& tex
     }
     else
     {
+        // ISO-2022 resets at a line break. Avoid breaking a shifted line in two.
+        if (!last && page >= 50220 && page <= 50229)
+        {
+            const auto newline = bytes.rfind('\n');
+            if (newline != bytes.npos && newline >= bytes.size() / 2)
+                carry = bytes.size() - newline - 1;
+        }
         wide.resize(bytes.size());
         for (;;)
         {
@@ -95,13 +109,14 @@ inline bool Decode(int page, std::string_view bytes, bool last, std::string& tex
     return count != 0;
 }
 
-inline DWORD Encode(HANDLE file, std::string_view text, int page, bool bom, size_t blockSize)
+template<class Sink>
+DWORD EncodeTo(std::string_view text, int page, bool bom, size_t blockSize, Sink write)
 {
     if (page == -1) page = CP_UTF8;
-    if (bom)
+    if (page == CP_ACP) page = static_cast<int>(GetACP());
+    if (const auto mark = Bom(page); (bom || RequiresBom(page)) && !mark.empty())
     {
-        const auto mark = Bom(page);
-        if (const auto error = WindowsFile::Write(file, mark.data(), static_cast<DWORD>(mark.size())))
+        if (const auto error = write(mark.data(), static_cast<DWORD>(mark.size())))
             return error;
     }
     std::wstring wide;
@@ -116,7 +131,7 @@ inline DWORD Encode(HANDLE file, std::string_view text, int page, bool bom, size
         text.remove_prefix(length);
         if (page == CP_UTF8)
         {
-            if (const auto error = WindowsFile::Write(file, chunk.data(), static_cast<DWORD>(length)))
+            if (const auto error = write(chunk.data(), static_cast<DWORD>(length)))
                 return error;
             continue;
         }
@@ -145,7 +160,8 @@ inline DWORD Encode(HANDLE file, std::string_view text, int page, bool bom, size
         }
         else
         {
-            bytes.resize(wide.size() * 4);
+            // Stateful code pages can require escape sequences even for a single unit.
+            bytes.resize(wide.size() * 8 + 16);
             const int size = WideCharToMultiByte(page, 0, wide.data(), units, bytes.data(),
                                                  static_cast<int>(bytes.size()), nullptr, nullptr);
             if (!size) return GetLastError();
@@ -157,9 +173,31 @@ inline DWORD Encode(HANDLE file, std::string_view text, int page, bool bom, size
             if (!Decode(page, bytes, true, check, carry) || check != chunk)
                 return ERROR_NO_UNICODE_TRANSLATION;
         }
-        if (const auto error = WindowsFile::Write(file, bytes.data(), static_cast<DWORD>(bytes.size())))
+        if (const auto error = write(bytes.data(), static_cast<DWORD>(bytes.size())))
             return error;
     }
     return ERROR_SUCCESS;
+}
+
+inline DWORD Encode(HANDLE file, std::string_view text, int page, bool bom, size_t blockSize)
+{
+    return EncodeTo(text, page, bom, blockSize, [file](const char* data, DWORD size) {
+        return WindowsFile::Write(file, data, size);
+    });
+}
+
+// Check a legacy conversion before any trim/newline edits or disk writes.
+inline DWORD CheckEncoding(std::string_view text, int page, size_t blockSize)
+{
+    if (page == -1 || page == CP_UTF8 || page == 1200 || page == 1201 || page == 12000 || page == 12001)
+        return ERROR_SUCCESS;
+    try
+    {
+        return EncodeTo(text, page, false, blockSize, [](const char*, DWORD) -> DWORD { return ERROR_SUCCESS; });
+    }
+    catch (const std::bad_alloc&)
+    {
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
 }
 }

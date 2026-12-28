@@ -70,7 +70,6 @@
 #define CD_COMMAND_LINE    101
 #define CD_COMMAND_MOVETAB 102
 
-#define WM_UPDATEAVAILABLE   (WM_APP + 10)
 #define WM_AFTERINIT         (WM_APP + 11)
 #define WM_STATUSBAR_MSG     (WM_APP + 12)
 #define WM_THREADRESULTREADY (WM_APP + 13)
