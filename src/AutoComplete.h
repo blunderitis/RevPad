@@ -59,7 +59,6 @@ private:
     void                 MarkSnippetPositions(bool clearOnly);
     void                 PrepareWordList(std::map<std::string, AutoCompleteType>& wordList) const;
     std::string          SanitizeSnippetText(const std::string& text) const;
-    static bool          IsWordChar(char ch);
     static void          SetWindowStylesForAutocompletionPopup();
     static BOOL CALLBACK AdjustThemeProc(HWND hwnd, LPARAM lParam);
 

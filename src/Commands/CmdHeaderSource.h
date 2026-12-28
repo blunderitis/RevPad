@@ -24,31 +24,7 @@
 #include "ScintillaWnd.h"
 #include "RevPadUI.h"
 
-enum class RelatedType
-{
-    Unknown,
-    Corresponding,
-    UserInclude,
-    SystemInclude,
-    CreateCorrespondingFile,
-    CreateCorrespondingFiles
-};
-
-class RelatedFileItem
-{
-public:
-    RelatedFileItem()
-        : type(RelatedType::Unknown){};
-    RelatedFileItem(const std::wstring& path, RelatedType type)
-        : path(path)
-        , type(type)
-    {
-    }
-    ~RelatedFileItem(){};
-
-    std::wstring path;
-    RelatedType  type;
-};
+#include "../RelatedFile.h"
 
 class CCmdHeaderSource : public ICommand
 {

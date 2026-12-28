@@ -36,7 +36,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cctype>
-#include <cwctype>
+#include "CompletionText.h"
 
 static HICON  LoadIconEx(HINSTANCE hInstance, LPCWSTR lpIconName, int iconWidth, int iconHeight)
 {
@@ -118,42 +118,10 @@ static std::unique_ptr<UINT[]> Icon2Image(HICON hIcon)
     return imagePixels;
 }
 
-static bool isAllowedBeforeDriveLetter(wchar_t c)
-{
-    return c == '\'' || c == '/' || c == '"' || c == '(' || c == '{' || c == '[' || std::iswspace(c);
-}
-
-static bool isDriveLetter(wchar_t c)
-{
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-}
-
-static bool getRawPath(const std::wstring& input, std::wstring& rawPathOut)
-{
-    // Try to find a path in the given input.
-    // Algorithm: look for a colon. The colon must be preceded by an alphabetic character.
-    // The alphabetic character must, in turn, be preceded by nothing, or by whitespace, or by
-    // a quotation mark.
-    size_t lastOccurrence = input.rfind(':');
-    if (lastOccurrence == std::string::npos) // No match.
-        return false;
-    else if (lastOccurrence == 0)
-        return false;
-    else if (lastOccurrence + 1 == input.size() || (input[lastOccurrence + 1] != L'\\' && input[lastOccurrence + 1] != L'/'))
-        return false;
-    else if (!isDriveLetter(input[lastOccurrence - 1]))
-        return false;
-    else if (lastOccurrence >= 2 && !isAllowedBeforeDriveLetter(input[lastOccurrence - 2]))
-        return false;
-
-    rawPathOut = input.substr(lastOccurrence - 1);
-    return true;
-}
-
 static bool getPathsForPathCompletion(const std::wstring& input, std::wstring& pathRaw, std::wstring& pathToMatchOut)
 {
     std::wstring rawPath;
-    if (!getRawPath(input, rawPath))
+    if (!CompletionText::getRawPath(input, rawPath))
     {
         return false;
     }
@@ -872,7 +840,7 @@ void CAutoComplete::PrepareWordList(std::map<std::string, AutoCompleteType>& wor
     Scintilla::Position startword              = current;
     // Autocompletion of pure numbers is mostly an annoyance
     bool                allNumber              = true;
-    while (startword > 0 && IsWordChar(line[startword - 1]))
+    while (startword > 0 && CompletionText::isWordChar(line[startword - 1]))
     {
         startword--;
         if (line[startword] < '0' || line[startword] > '9')
@@ -903,7 +871,7 @@ void CAutoComplete::PrepareWordList(std::map<std::string, AutoCompleteType>& wor
         Scintilla::Position wordEnd = posFind + rootLength;
         if (posFind != posCurrentWord)
         {
-            while (IsWordChar(acc.SafeGetCharAt(wordEnd)))
+            while (CompletionText::isWordChar(acc.SafeGetCharAt(wordEnd)))
                 wordEnd++;
             const auto wordLength = wordEnd - posFind;
             if (wordLength > rootLength)
@@ -939,16 +907,6 @@ std::string CAutoComplete::SanitizeSnippetText(const std::string& text) const
         sVal = sVal.substr(0, maxLen - 3) + "...";
 
     return sVal;
-}
-
-bool CAutoComplete::IsWordChar(char ch)
-{
-    // Bytes of UTF-8 characters are negative as char, which isalnum does not accept.
-    if (isalnum(static_cast<unsigned char>(ch)))
-        return true;
-    if (ch == '_')
-        return true;
-    return false;
 }
 
 void CAutoComplete::SetWindowStylesForAutocompletionPopup()

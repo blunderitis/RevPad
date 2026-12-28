@@ -1,4 +1,7 @@
 #include "../../src/UpdateManifest.h"
+#include "../../src/RelatedFile.h"
+#include "../../src/CompletionText.h"
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 
@@ -29,11 +32,35 @@ static void updates()
     check(!Updates::parse(manifest, 0), "Accepted an installer for a different platform");
 }
 
+static void includes()
+{
+    using enum RelatedType;
+    std::vector<RelatedFileItem> items{{L"a.h", SystemInclude}, {L"z.h", UserInclude},
+        {L"z.h", SystemInclude}, {L"z.h", UserInclude}, {L"b.h", UserInclude}};
+    sortIncludes(items, std::less<>{}, std::equal_to<>{});
+    check(items.size() == 4 && items[0].path == L"b.h" && items[1].path == L"z.h" &&
+          items[1].type == UserInclude && items[2].path == L"a.h" && items[3].path == L"z.h" &&
+          items[3].type == SystemInclude, "Include ordering or duplicate removal failed");
+}
+
+static void completion()
+{
+    std::wstring path;
+    check(CompletionText::getRawPath(L"text\u3000C:\\path", path) && path == L"C:\\path",
+          "A full-width space blocked path completion");
+    check(!CompletionText::getRawPath(L"\u00e0:/path", path) && !CompletionText::getRawPath(L"C:relative", path) &&
+          !CompletionText::getRawPath(L"abc:/path", path) && path == L"C:\\path", "Invalid drive prefix accepted");
+    check(CompletionText::isWordChar('_') && CompletionText::isWordChar('a') &&
+          !CompletionText::isWordChar(static_cast<char>(0x80)), "Incorrect completion word boundary");
+}
+
 int main()
 {
     try
     {
         updates();
+        includes();
+        completion();
     }
     catch (const std::exception& e)
     {
