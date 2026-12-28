@@ -1,0 +1,14 @@
+01; comment
+#Include file.ahk
+/*
+block
+*/
+::btw::by the way
+F2::MsgBox, %A_Index% `n
+label:
+if (x := 0x1F) {
+  y .= "a ""q"" b"
+}
+(
+text
+)

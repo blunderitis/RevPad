@@ -1,0 +1,7 @@
+a,b}.txt
+[{a\,b\},{c}.txt,}]
+indent_size = tab
+[{single}.b]
+tab_width=2
+[lib/**.js]
+max_line_length = off
