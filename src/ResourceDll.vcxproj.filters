@@ -35,6 +35,8 @@
     </None>
     <None Include="res\AutoComplete.ini" />
     <None Include="res\Properties.ini" />
+    <None Include="res\LexerStyles1-67.ini" />
+    <None Include="res\LexerStyles68Plus.ini" />
     <None Include="res\Shortcuts.ini" />
     <None Include="res\darktheme.ini" />
     <None Include="res\Shortcuts-internal.ini" />

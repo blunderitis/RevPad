@@ -40,6 +40,8 @@
     <None Include="res\dropcopy.cur" />
     <None Include="res\dropmove.cur" />
     <None Include="res\Properties.ini" />
+    <None Include="res\LexerStyles1-67.ini" />
+    <None Include="res\LexerStyles68Plus.ini" />
     <None Include="res\Shortcuts-internal.ini" />
     <None Include="res\Shortcuts.ini" />
   </ItemGroup>

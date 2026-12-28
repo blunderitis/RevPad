@@ -7,7 +7,9 @@ from pathlib import Path
 
 config = configparser.RawConfigParser(strict=False, delimiters=("=",), allow_no_value=True)
 config.optionxform = str
-config.read_string(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
+properties = Path(sys.argv[1])
+for source in (properties, properties.with_name("LexerStyles1-67.ini"), properties.with_name("LexerStyles68Plus.ini")):
+    config.read_string(source.read_text(encoding="utf-8-sig"))
 tables = {}
 
 

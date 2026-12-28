@@ -88,7 +88,8 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/LanguageData.inc
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/LinuxLanguageData.py
             ${CMAKE_CURRENT_SOURCE_DIR}/src/res/Properties.ini ${CMAKE_CURRENT_SOURCE_DIR}/src/res/AutoComplete.ini
             ${CMAKE_CURRENT_SOURCE_DIR}/src/res/darktheme.ini ${CMAKE_CURRENT_BINARY_DIR}/LanguageData.inc
-    DEPENDS tools/LinuxLanguageData.py src/res/Properties.ini src/res/AutoComplete.ini src/res/darktheme.ini
+    DEPENDS tools/LinuxLanguageData.py src/res/Properties.ini src/res/LexerStyles1-67.ini
+            src/res/LexerStyles68Plus.ini src/res/AutoComplete.ini src/res/darktheme.ini
     VERBATIM)
 # Only parameterless editing messages can be invoked by a keyboard shortcut.
 set(scintilla_iface ${CMAKE_CURRENT_SOURCE_DIR}/ext/scintilla/include/Scintilla.iface)
