@@ -6,6 +6,8 @@
 
 struct CUndoData
 {
+    static constexpr int maxActions = 8192;
+    std::string content;
     int m_savePoint = -1;
     int m_currentAction = 0;
     int m_tentative = -1;

@@ -5,6 +5,9 @@
 // Copyright 1998-2011 by Neil Hodgson <neilh@scintilla.org>
 // The License.txt file describes the conditions under which this software may be distributed.
 
+#ifdef GTK
+#include <glib.h>
+#endif
 #include <cstddef>
 #include <cstdlib>
 #include <cstdint>
@@ -3120,7 +3123,60 @@ public:
 	}
 };
 
-#ifndef NO_CXX11_REGEX
+#if defined(GTK) && !defined(NO_CXX11_REGEX)
+// libstdc++ regex backtracking uses the C++ stack per input character.
+// GTK already supplies a bounded regex engine. Keep Scintilla byte offsets,
+// per-line anchors and capture slots for both search directions.
+Sci::Position Cxx11RegexFindText(Document *doc, Sci::Position minPos, Sci::Position maxPos,
+                                const char *pattern, bool caseSensitive, Sci::Position *length, RESearch &search) {
+	const auto flags = static_cast<GRegexCompileFlags>((caseSensitive ? 0 : G_REGEX_CASELESS) |
+		(doc->dbcsCodePage == CpUtf8 ? 0 : G_REGEX_RAW));
+	std::unique_ptr<GRegex, decltype(&g_regex_unref)> regex(
+		g_regex_new(pattern, flags, G_REGEX_MATCH_DEFAULT, nullptr), g_regex_unref);
+	if (!regex)
+		throw RegexError();
+	search.Clear();
+	const RESearchRange range(doc, minPos, maxPos);
+	for (auto line = range.lineRangeStart; line != range.lineRangeBreak; line += range.increment) {
+		const auto first = doc->LineStart(line);
+		const auto end = doc->LineEnd(line);
+		const auto part = range.LineRange(line, first, end);
+		if (part.start > part.end || part.start > end || part.end < first)
+			continue;
+		const auto size = std::min(part.end, end) - first;
+		if (size > G_MAXINT)
+			throw RegexError();
+		const char *bytes = size ? doc->RangePointer(first, size) : "";
+		const auto options = part.end < end ? G_REGEX_MATCH_NOTEOL : G_REGEX_MATCH_DEFAULT;
+		GMatchInfo *info = nullptr;
+		GError *error = nullptr;
+		bool found = g_regex_match_full(regex.get(), bytes, size, static_cast<int>(part.start - first), options, &info, &error);
+		std::unique_ptr<GMatchInfo, decltype(&g_match_info_free)> match(info, g_match_info_free);
+		if (found) {
+			do {
+				search.Clear();
+				for (int tag = 0; tag < g_match_info_get_match_count(info) && tag < RESearch::MAXTAG; ++tag) {
+					int start, finish;
+					if (g_match_info_fetch_pos(info, tag, &start, &finish) && start >= 0) {
+						search.bopat[tag] = first + start;
+						search.eopat[tag] = first + finish;
+					}
+				}
+			} while (range.increment < 0 && g_match_info_next(info, &error));
+		}
+		if (error) {
+			g_error_free(error);
+			throw RegexError();
+		}
+		if (found) {
+			*length = search.eopat[0] - search.bopat[0];
+			return search.bopat[0];
+		}
+	}
+	return -1;
+}
+
+#elif !defined(NO_CXX11_REGEX)
 
 class ByteIterator {
 public:
@@ -3454,7 +3510,12 @@ Sci::Position BuiltinRegex::FindText(Document *doc, Sci::Position minPos, Sci::P
 
 #ifndef NO_CXX11_REGEX
 	if (FlagSet(flags, FindOption::Cxx11RegEx)) {
-			return Cxx11RegexFindText(doc, minPos, maxPos, s,
+		// SearchInTarget accepts a counted buffer. Both regex backends need
+		// a terminated pattern, and must never silently use just its prefix.
+		const std::string pattern(s, static_cast<size_t>(*length));
+		if (pattern.find('\0') != std::string::npos)
+			throw RegexError();
+		return Cxx11RegexFindText(doc, minPos, maxPos, pattern.c_str(),
 			caseSensitive, length, search);
 	}
 #endif

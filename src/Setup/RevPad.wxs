@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="RevPad" Language="1033" Version="$(var.EditorVersion)"
-           Manufacturer="mandala-dev" UpgradeCode="EB934762-A810-46BA-9F5C-FBB07012745C">
+           Manufacturer="blunderitis" UpgradeCode="EB934762-A810-46BA-9F5C-FBB07012745C">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
     <!-- Switching architectures at the same release replaces the previous MSI. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of RevPad is already installed." />
@@ -9,7 +9,7 @@
     <!-- Advertised shortcuts require the icon key to match the target's file extension. -->
     <Icon Id="RevPad.exe" SourceFile="src\res\RevPad.ico"/>
     <Property Id="ARPPRODUCTICON" Value="RevPad.exe"/>
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mandala-dev/RevPad"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/blunderitis/RevPad"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <?if $(sys.BUILDARCH) = x86 ?>
       <?define FilesFolder=ProgramFilesFolder ?>

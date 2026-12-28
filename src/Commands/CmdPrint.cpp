@@ -53,6 +53,12 @@ void CCmdPrint::Print(bool bShowDlg) const
         pDlg.Flags |= PD_RETURNDEFAULT;
     }
     HRESULT hResult = PrintDlgEx(&pDlg);
+    OnOutOfScope(
+        if (pDlg.hDC) ::DeleteDC(pDlg.hDC);
+        if (pDlg.hDevMode) GlobalFree(pDlg.hDevMode);
+        if (pDlg.hDevNames) GlobalFree(pDlg.hDevNames);
+        if (pDlg.lpPageRanges) GlobalFree(pDlg.lpPageRanges););
+    if (!pDlg.hDC) return;
     if ((hResult != S_OK) || ((pDlg.dwResultAction != PD_RESULT_PRINT) && bShowDlg))
         return;
 
@@ -66,18 +72,16 @@ void CCmdPrint::Print(bool bShowDlg) const
             CTheme::Instance()
                 .SetTheme(system ? Theme::System : Theme::Dark););
 
-    // reset all indicators
-    size_t length = Scintilla().Length();
-    for (int i = INDIC_CONTAINER; i <= INDIC_MAX; ++i)
-    {
-        Scintilla().SetIndicatorCurrent(i);
-        Scintilla().IndicatorClearRange(0, length);
-    }
     // store and reset UI settings
     auto viewWs = Scintilla().ViewWS();
     Scintilla().SetViewWS(Scintilla::WhiteSpace::Invisible);
     auto edgeMode = Scintilla().EdgeMode();
     Scintilla().SetEdgeMode(Scintilla::EdgeVisualStyle::None);
+    const auto flags = Scintilla().WrapVisualFlags();
+    OnOutOfScope(
+        Scintilla().SetViewWS(viewWs);
+        Scintilla().SetEdgeMode(edgeMode);
+        Scintilla().SetWrapVisualFlags(flags););
     Scintilla().SetWrapVisualFlags(Scintilla::WrapVisualFlag::End);
 
     HDC   hdc = pDlg.hDC;
@@ -176,11 +180,11 @@ void CCmdPrint::Print(bool bShowDlg) const
     di.lpszOutput        = nullptr;
     di.lpszDatatype      = nullptr;
     di.fwType            = 0;
-    if (::StartDoc(hdc, &di) < 0)
-    {
-        ::DeleteDC(hdc);
-        return;
-    }
+    if (::StartDoc(hdc, &di) <= 0) return;
+    bool complete = false;
+    OnOutOfScope(
+        Scintilla().FormatRangeFull(FALSE, nullptr);
+        if (!complete) ::AbortDoc(hdc););
 
     size_t lengthDoc     = Scintilla().Length();
     size_t lengthDocMax  = lengthDoc;
@@ -217,35 +221,20 @@ void CCmdPrint::Print(bool bShowDlg) const
     frPrint.rcPage.right  = ptPage.x - rectPhysMargins.left - rectPhysMargins.right - 1;
     frPrint.rcPage.bottom = ptPage.y - rectPhysMargins.top - rectPhysMargins.bottom - 1;
 
+    if (frPrint.rc.right <= frPrint.rc.left || frPrint.rc.bottom <= frPrint.rc.top) return;
     // Print each page
     while (lengthPrinted < lengthDoc)
     {
-        ::StartPage(hdc);
+        if (::StartPage(hdc) <= 0) return;
 
         frPrint.chrg.cpMin = static_cast<Sci_PositionCR>(lengthPrinted);
         frPrint.chrg.cpMax = static_cast<Sci_PositionCR>(lengthDoc);
 
-        lengthPrinted      = Scintilla().FormatRangeFull(true, &frPrint);
-
-        ::EndPage(hdc);
+        const auto next = Scintilla().FormatRangeFull(true, &frPrint);
+        if (next <= frPrint.chrg.cpMin || ::EndPage(hdc) <= 0) return;
+        lengthPrinted = static_cast<size_t>(next);
     }
-
-    Scintilla().FormatRangeFull(FALSE, nullptr);
-
-    ::EndDoc(hdc);
-    ::DeleteDC(hdc);
-
-    if (pDlg.hDevMode != nullptr)
-        GlobalFree(pDlg.hDevMode);
-    if (pDlg.hDevNames != nullptr)
-        GlobalFree(pDlg.hDevNames);
-    if (pDlg.lpPageRanges != nullptr)
-        GlobalFree(pDlg.lpPageRanges);
-
-    // reset the UI
-    Scintilla().SetViewWS(viewWs);
-    Scintilla().SetEdgeMode(edgeMode);
-    Scintilla().SetWrapVisualFlags(Scintilla::WrapVisualFlag::None);
+    complete = ::EndDoc(hdc) > 0;
 }
 
 bool CCmdPageSetup::Execute()

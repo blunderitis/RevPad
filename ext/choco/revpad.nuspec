@@ -5,16 +5,16 @@
     <title>RevPad</title>
     <version>$MajorVersion$.$MinorVersion$.$MicroVersion$</version>
     <authors>Stefan Kueng</authors>
-    <owners>mandala-dev</owners>
+    <owners>blunderitis</owners>
     <summary>RevPad is a small and fast text editor with a ribbon user interface and syntax highlighting.</summary>
     <description>RevPad is a small and fast text editor with a ribbon user interface and syntax highlighting. It supports plugins written in jscript or vbscript and has a lot of useful features.</description>
-    <projectUrl>https://github.com/mandala-dev/RevPad</projectUrl>
+    <projectUrl>https://github.com/blunderitis/RevPad</projectUrl>
     <tags>revpad notepad editor text plugins admin</tags>
     <licenseUrl>http://www.gnu.org/licenses/licenses/gpl-3.0.html</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <iconUrl>https://github.com/mandala-dev/RevPad/raw/main/src/res/RevPad256.png</iconUrl>
-    <projectSourceUrl>https://github.com/mandala-dev/RevPad</projectSourceUrl>
-    <bugTrackerUrl>https://github.com/mandala-dev/RevPad/issues</bugTrackerUrl>
+    <iconUrl>https://github.com/blunderitis/RevPad/raw/main/src/res/RevPad256.png</iconUrl>
+    <projectSourceUrl>https://github.com/blunderitis/RevPad</projectSourceUrl>
+    <bugTrackerUrl>https://github.com/blunderitis/RevPad/issues</bugTrackerUrl>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />

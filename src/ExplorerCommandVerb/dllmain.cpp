@@ -147,10 +147,10 @@ public:
             {
                 for (DWORD i = 0; i < fileCount; i++)
                 {
-                    IShellItem* shellItem = nullptr;
-                    items->GetItemAt(i, &shellItem);
+                    ComPtr<IShellItem> shellItem;
+                    if (FAILED(items->GetItemAt(i, &shellItem)) || !shellItem) continue;
                     DWORD attribs = 0;
-                    shellItem->GetAttributes(SFGAO_FOLDER, &attribs);
+                    if (FAILED(shellItem->GetAttributes(SFGAO_FOLDER, &attribs))) continue;
                     if ((attribs & SFGAO_FOLDER) == 0)
                     {
                         isFile = true;
@@ -220,10 +220,10 @@ public:
                 RETURN_IF_FAILED(selection->GetCount(&fileCount));
                 for (DWORD i = 0; i < fileCount; i++)
                 {
-                    IShellItem* shellItem = nullptr;
-                    selection->GetItemAt(i, &shellItem);
+                    ComPtr<IShellItem> shellItem;
+                    if (FAILED(selection->GetItemAt(i, &shellItem)) || !shellItem) continue;
                     LPWSTR itemName = nullptr;
-                    shellItem->GetDisplayName(SIGDN_FILESYSPATH, &itemName);
+                    if (FAILED(shellItem->GetDisplayName(SIGDN_FILESYSPATH, &itemName))) continue;
                     if (itemName)
                     {
                         std::wstring path = L"/path:\"";

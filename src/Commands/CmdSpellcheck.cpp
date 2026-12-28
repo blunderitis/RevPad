@@ -186,18 +186,17 @@ void CCmdSpellCheck::Check()
             Scintilla().SetWordChars(g_wordChars.c_str());
         // start at the first visible line and check all visible lines
         Scintilla::TextRangeFull textRange{};
-        auto                     firstLine = Scintilla().FirstVisibleLine();
-        auto                     lastLine  = firstLine + Scintilla().LinesOnScreen();
-        auto                     firstPos  = static_cast<Sci_Position>(Scintilla().PositionFromLine(firstLine));
-        textRange.chrg.cpMin               = firstPos;
-        textRange.chrg.cpMax               = textRange.chrg.cpMin;
-        auto lastPos                       = Scintilla().PositionFromLine(lastLine) + Scintilla().LineLength(lastLine);
-        auto textLength                    = Scintilla().Length();
-        if (lastPos < 0)
-            lastPos = textLength - textRange.chrg.cpMin;
-        // if we already checked some text of the visible lines, start from there
-        if (m_lastCheckedPos)
-            textRange.chrg.cpMax = static_cast<Sci_Position>(m_lastCheckedPos);
+        const auto visible = Scintilla().FirstVisibleLine();
+        const auto firstLine = Scintilla().DocLineFromVisible(visible);
+        const auto lastLine = Scintilla().DocLineFromVisible(visible + Scintilla().LinesOnScreen());
+        const auto firstPos = Scintilla().PositionFromLine(firstLine);
+        const auto textLength = Scintilla().Length();
+        if (firstPos < 0 || firstPos >= textLength) return;
+        const auto lastPos = lastLine < firstLine || lastLine >= Scintilla().LineCount()
+                           ? textLength : Scintilla().LineEndPosition(lastLine);
+        textRange.chrg.cpMin = firstPos;
+        textRange.chrg.cpMax = m_lastCheckedPos > firstPos && m_lastCheckedPos < lastPos
+                             ? m_lastCheckedPos : firstPos;
         auto start = GetTickCount64();
         while (textRange.chrg.cpMax < lastPos)
         {
@@ -219,6 +218,7 @@ void CCmdSpellCheck::Check()
                     break;
                 textRange.chrg.cpMax++;
             }
+            if (textRange.chrg.cpMax >= lastPos) break;
             // don't start in the middle of a word but at the beginning
             textRange.chrg.cpMin = static_cast<Sci_Position>(Scintilla().WordStartPosition(textRange.chrg.cpMax + 1, TRUE));
             if (textRange.chrg.cpMin < textRange.chrg.cpMax && textRange.chrg.cpMin >= firstPos)
@@ -227,8 +227,8 @@ void CCmdSpellCheck::Check()
                 auto wordEnd = static_cast<Sci_Position>(Scintilla().WordEndPosition(textRange.chrg.cpMax, TRUE));
                 if (wordEnd <= textRange.chrg.cpMax)
                 {
-                    DebugBreak();
-                    break;
+                    textRange.chrg.cpMax = Scintilla().PositionAfter(textRange.chrg.cpMax);
+                    continue;
                 }
                 textRange.chrg.cpMax = wordEnd;
                 continue;
@@ -373,8 +373,11 @@ void CCmdSpellCheck::Check()
                             spellingError->get_StartIndex(&errStart);
 
                             Scintilla::TextRangeFull wordRange{};
-                            wordRange.chrg.cpMin = textRange.chrg.cpMin + errStart;
-                            wordRange.chrg.cpMax = wordRange.chrg.cpMin + errLen;
+                            wordRange.chrg.cpMin = Scintilla().PositionRelativeCodeUnits(textRange.chrg.cpMin, errStart);
+                            wordRange.chrg.cpMax = Scintilla().PositionRelativeCodeUnits(wordRange.chrg.cpMin, errLen);
+                            if (wordRange.chrg.cpMin < textRange.chrg.cpMin || wordRange.chrg.cpMax <= wordRange.chrg.cpMin ||
+                                wordRange.chrg.cpMax > textRange.chrg.cpMax)
+                                break;
                             wordRange.lpstrText  = m_textBuffer.get();
                             Scintilla().GetTextRangeFull(&wordRange);
                             sWord       = CUnicodeUtils::StdGetUnicode(wordRange.lpstrText);
@@ -384,7 +387,7 @@ void CCmdSpellCheck::Check()
                             if (std::ranges::any_of(sWord, ::iswdigit))
                                 ignore = true;
                             // ignore words that contain uppercase letters in the middle
-                            if (!ignore && !checkUppercase && (std::any_of(sWord.begin() + 1, sWord.end(), ::iswupper)))
+                            if (!ignore && !checkUppercase && !sWord.empty() && (std::any_of(sWord.begin() + 1, sWord.end(), ::iswupper)))
                                 ignore = true;
 
                             // ignore keywords of the currently selected lexer
@@ -394,7 +397,7 @@ void CCmdSpellCheck::Check()
                             if (!ignore)
                             {
                                 Scintilla().SetIndicatorCurrent(action == CORRECTIVE_ACTION_DELETE ? INDIC_MISSPELLED_DEL : INDIC_MISSPELLED);
-                                Scintilla().IndicatorFillRange(textRange.chrg.cpMin + errStart, errLen);
+                                Scintilla().IndicatorFillRange(wordRange.chrg.cpMin, wordRange.chrg.cpMax - wordRange.chrg.cpMin);
                             }
                         }
                         hr = enumSpellingError->Next(&spellingError);
@@ -688,7 +691,9 @@ HRESULT CCmdSpellCheckCorrect::IUICommandHandlerExecute(UI_EXECUTIONVERB verb, c
             {
                 std::wstring sWord;
 
-                Scintilla().SetCharsDefault();
+                const auto oldChars = GetWordChars();
+                OnOutOfScope(Scintilla().SetWordChars(oldChars.c_str()));
+                Scintilla().SetWordChars(g_wordChars.c_str());
                 sWord = CUnicodeUtils::StdGetUnicode(GetCurrentWord(false));
 
                 if (m_suggestions.empty())

@@ -1,6 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:bal="http://schemas.microsoft.com/wix/BalExtension">
-  <Bundle Name="RevPad" Version="$(var.Version)" Manufacturer="mandala-dev"
+  <Bundle Name="RevPad" Version="$(var.Version)" Manufacturer="blunderitis"
           UpgradeCode="2F1CC5A1-D841-4EE1-878D-82D4AF2150DD" IconSourceFile="src\res\RevPad.ico">
     <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.HyperlinkLicense">
       <bal:WixStandardBootstrapperApplication LicenseUrl="" ThemeFile="$(var.Theme)" SuppressOptionsUI="yes"/>

@@ -29,6 +29,60 @@ inline std::string reviewPattern(const fs::path& file, std::string pattern, bool
     return pattern;
 }
 
+// Keep offsets stable so matches in the scratch document can still be
+// navigated in the source. Literal contents must not affect nesting.
+inline void maskDelimiters(std::string& text)
+{
+    enum class State { Code, Comment, Block, Literal };
+    State state = State::Code;
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        const auto c = text[i];
+        const auto next = i + 1 < text.size() ? text[i + 1] : '\0';
+        if (c == '\r' || c == '\n')
+        {
+            if (state == State::Comment || (state == State::Literal && quote != '`')) state = State::Code;
+            continue;
+        }
+        if (state == State::Code)
+        {
+            if (c == '/' && next == '/') state = State::Comment;
+            else if (c == '/' && next == '*') state = State::Block;
+            else if (c == '"' || c == '`' || (c == '\'' && (i + 2 < text.size() && (text[i + 2] == '\'' || next == '\\'))))
+            {
+                state = State::Literal;
+                quote = c;
+            }
+        }
+        else if (state == State::Block && c == '*' && next == '/')
+        {
+            state = State::Code;
+            ++i;
+        }
+        else if (state == State::Literal && c == quote)
+            state = State::Code;
+        else if (state == State::Literal && c == '\\' && quote != '`' && (next == quote || next == '\\'))
+            ++i;
+        else if (c == '{' || c == '}' || c == '(' || c == ')' || c == ';')
+            text[i] = ' ';
+    }
+}
+
+inline int pythonFunctionEnd(Scintilla::ScintillaCall& editor, int first)
+{
+    int last = first;
+    const auto indentation = editor.LineIndentation(first - 1);
+    for (auto line = first; line < editor.LineCount(); ++line)
+    {
+        const auto start = editor.LineIndentPosition(line);
+        if (start >= editor.LineEndPosition(line) || editor.CharAt(start) == '#') continue;
+        if (editor.LineIndentation(line) <= indentation) break;
+        last = line + 1;
+    }
+    return last;
+}
+
 // Scintilla searches one line at a time. Join wrapped argument lists and
 // opening braces in the scratch copy. Keep byte offsets intact for BraceMatch
 // and translate back to the original line numbers for navigation.
@@ -42,6 +96,7 @@ public:
     {
         if (supportsSignatures(file))
         {
+            maskDelimiters(text);
             int depth = 0;
             size_t start = 0, header = 0;
             // Do not turn an unmatched parenthesis into a whole-file regex.
@@ -244,9 +299,19 @@ std::vector<Function> changedFunctions(const Session& session, const Ranges& cha
         ReviewLines lines(scratch, file, body);
         FunctionSignature::ForEach(scratch, pattern, trim, [&](auto pos, std::string, std::string label) {
             auto first = lines.number(pos);
-            auto brace = body.find('{', static_cast<size_t>(pos));
-            auto end = brace == body.npos ? -1 : scratch.BraceMatch(static_cast<Scintilla::Position>(brace), 0);
-            auto last = end < 0 ? first : lines.number(end);
+            int last = first;
+            if (file.extension() == ".py" || file.extension() == ".pyw")
+                last = pythonFunctionEnd(scratch, first);
+            else
+            {
+                auto brace = static_cast<Scintilla::Position>(pos);
+                while (brace < scratch.Length() && scratch.CharAt(brace) != '{' && scratch.CharAt(brace) != ';') ++brace;
+                if (brace < scratch.Length() && scratch.CharAt(brace) == '{')
+                {
+                    const auto end = scratch.BraceMatch(brace, 0);
+                    if (end >= 0) last = lines.number(end);
+                }
+            }
             for (const auto& [from, to] : ranges)
                 if (from <= last && to >= first)
                 {

@@ -91,7 +91,7 @@ public:
     bool         ReloadTab(int tab, int encoding, bool dueToOutsideChanges = false);
 
     bool         SaveCurrentTab(bool bSaveAs = false);
-    bool         SaveDoc(DocID docID, bool bSaveAs = false);
+    bool         SaveDoc(DocID docID, bool bSaveAs = false, bool overwrite = false);
     bool         SaveDoc(DocID docID, const std::wstring& path);
     void         EnsureAtLeastOneTab();
     void         DismissDeletedCodePreview();
@@ -159,7 +159,6 @@ private:
     ResponseToCloseTab               AskToCloseTab();
     void                             UpdateTab(DocID docID);
     void                             CloseAllButCurrentTab();
-    void                             EnsureNewLineAtEnd(const CDocument& doc) const;
     void                             OpenNewTab();
     void                             CopyCurDocPathToClipboard() const;
     void                             CopyCurDocNameToClipboard() const;
@@ -185,6 +184,7 @@ private:
     void                             SendTabToWindow(DocID id, HWND target);
     void                             AcceptTabWindow(HWND target);
     void                             HandleTabChange(const NMHDR& tbHdr);
+    void                             AutoSaveCurrentTab();
     void                             HandleTabChanging(const NMHDR& tbHdr);
     void                             HandleTabDelete(const TBHDR& tbHdr);
     void                             HandleClipboardUpdate();
@@ -307,6 +307,9 @@ private:
     };
     std::map<DWORD, PendingTabMove>                 m_pendingTabMoves;
     bool                                           m_bIgnoreFileChanges;
+    bool                                           m_saving = false;
+    bool                                           m_closing = false;
+    bool                                           m_checkingOutsideChanges = false;
     long                                           m_initLine;
     int                                            m_insertionIndex;
     bool                                           m_windowRestored;

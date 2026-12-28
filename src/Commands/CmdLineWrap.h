@@ -82,6 +82,7 @@ public:
                 else
                     Scintilla().SetWrapMode(static_cast<Scintilla::Wrap>(Scintilla::Wrap::None));
             }
+            Scintilla().SetHScrollBar(Scintilla().WrapMode() == Scintilla::Wrap::None);
             InvalidateUICommand(UI_INVALIDATIONS_PROPERTY, &UI_PKEY_BooleanValue);
         }
     }

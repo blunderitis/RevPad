@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #pragma once
+#include <mutex>
 #include "Document.h"
 #include "ScintillaWnd.h"
 
@@ -94,6 +95,7 @@ class CLexStyles
 {
 public:
     static CLexStyles&                           Instance();
+    static inline std::recursive_mutex access;
 
     std::vector<std::wstring>                    GetLanguages() const;
     std::map<std::string, LanguageData>&         GetLanguageDataMap();
@@ -157,6 +159,7 @@ private:
     std::map<std::string, std::string>               m_fileLang;
     std::map<std::string, LanguageData>              m_langData;
     std::unordered_map<int, LexerData>               m_lexerData;
+    std::unordered_map<int, LexerData>               m_defaultLexers;
     std::unordered_map<int, std::wstring>            m_lexerSection;
     std::set<std::wstring>                           m_hiddenLangs;
 

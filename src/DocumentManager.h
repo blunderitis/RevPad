@@ -88,6 +88,7 @@ public:
     void              AddDocumentAtEnd(const CDocument& doc, DocID id);
     void              RemoveDocument(DocID id);
     void              RegisterWaiter(DocID id, const std::wstring& name);
+    bool              HasWaiter(DocID id) const { return m_waiters.contains(id); }
     int               GetCount() const { return static_cast<int>(m_documents.size()); }
     DocID             GetIdForPath(const std::wstring& path) const;
     bool              HasDocumentID(DocID id) const;
@@ -102,7 +103,7 @@ public:
     std::vector<char> ReadNewData(CDocument& doc);
 
 private:
-    bool SaveDoc(HWND hWnd, const std::wstring& path, const CDocument& doc) const;
+    DWORD WriteDocument(const std::wstring& path, const CDocument& doc, const FILETIME* expected) const;
 
 private:
     // A /wait request belongs to an open tab, not a copy of its contents.
@@ -120,8 +121,4 @@ private:
     CScintillaWnd              m_scratchScintilla;
 
     char                       m_data[ReadBlockSize + 8];
-    const int                  m_wideBufSize = ReadBlockSize * 2;
-    std::unique_ptr<wchar_t[]> m_wideBuf;
-    const int                  m_charBufSize = ReadBlockSize * 4;
-    std::unique_ptr<char[]>    m_charBuf;
 };

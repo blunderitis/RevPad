@@ -1265,9 +1265,8 @@ HRESULT BasicScriptObject::Invoke(DISPID id,
         case 132: // SaveDoc
             if (args->cArgs != 2)
                 return DISP_E_BADPARAMCOUNT;
-            if (FAILED(VariantChangeType(&p1, &args->rgvarg[0], VARIANT_ALPHABOOL, VT_INT)))
-                return DISP_E_TYPEMISMATCH;
-            if (FAILED(VariantChangeType(&p1, &args->rgvarg[1], VARIANT_ALPHABOOL, VT_BOOL)))
+            if (FAILED(VariantChangeType(&p1, &args->rgvarg[1], VARIANT_ALPHABOOL, VT_INT)) ||
+                FAILED(VariantChangeType(&p2, &args->rgvarg[0], VARIANT_ALPHABOOL, VT_BOOL)))
                 return DISP_E_TYPEMISMATCH;
             ret->vt      = VT_BOOL;
             ret->boolVal = SaveDoc(DocID({p1.intVal}), !!p2.boolVal) ? VARIANT_TRUE : VARIANT_FALSE;
@@ -1601,7 +1600,8 @@ HRESULT BasicScriptObject::ScintillaCommandInvoke(DISPID id, WORD flags, DISPPAR
         // cmd(p1, p2);
         if ((cmd.p2 != VT_NULL) || (cmd.retVal == VT_BSTR))
         {
-            if ((args->cArgs != 2) && (cmd.retVal != VT_BSTR))
+            const UINT expected = cmd.p2 != VT_NULL ? 2 : cmd.p1 != VT_NULL ? 1 : 0;
+            if (args->cArgs != expected)
                 return DISP_E_BADPARAMCOUNT;
             if (cmd.p2 != VT_NULL)
             {
@@ -1630,6 +1630,7 @@ HRESULT BasicScriptObject::ScintillaCommandInvoke(DISPID id, WORD flags, DISPPAR
             {
                 // return value is a string
                 auto len = Scintilla().Call(static_cast<Scintilla::Message>(cmd.cmd), p1.intVal);
+                if (len < 0 || len > INT_MAX) return E_INVALIDARG;
                 auto buf = std::make_unique<char[]>(len + 1);
                 Scintilla().Call(static_cast<Scintilla::Message>(cmd.cmd), cmd.p1 == VT_NULL ? len : p1.intVal, reinterpret_cast<sptr_t>(buf.get()));
                 buf[len]     = 0;
@@ -1674,6 +1675,7 @@ HRESULT BasicScriptObject::ScintillaCommandInvoke(DISPID id, WORD flags, DISPPAR
             {
                 // return value is a string
                 auto len = Scintilla().Call(static_cast<Scintilla::Message>(cmd.cmd));
+                if (len < 0 || len > INT_MAX) return E_INVALIDARG;
                 auto buf = std::make_unique<char[]>(len + 1);
                 Scintilla().Call(static_cast<Scintilla::Message>(cmd.cmd), len, reinterpret_cast<sptr_t>(buf.get()));
                 buf[len]     = 0;

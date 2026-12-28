@@ -42,6 +42,9 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${lex}/src/Lexilla.cxx")
     message(FATAL_ERROR "Initialize Lexilla with git submodule update --init ext/lexilla")
 endif()
 file(GLOB lex_sources CONFIGURE_DEPENDS ${lex}/lexers/*.cxx ${lex}/lexlib/*.cxx)
+# Local indentation folder handles a blank first line without underflowing Lexilla's index.
+list(REMOVE_ITEM lex_sources "${CMAKE_CURRENT_SOURCE_DIR}/${lex}/lexers/LexIndent.cxx")
+list(APPEND lex_sources src/CustomLexers/LexIndent.cxx)
 add_library(lexilla STATIC ${lex_sources} ${lex}/src/Lexilla.cxx
     src/CustomLexers/LexAHK.cxx
     src/CustomLexers/LexSimple.cxx
@@ -133,6 +136,8 @@ add_library(revpad_app STATIC
     src/gtk/Appearance.cpp
     src/gtk/SchemeConsole.cpp
     src/gtk/Application.cpp
+    src/gtk/NavigationCommands.cpp
+    src/gtk/DocumentCommands.cpp
     src/SchemeRuntime.cpp
     src/SchemeSource.cpp
     src/gtk/Launch.cpp
@@ -148,6 +153,7 @@ add_library(revpad_app STATIC
     src/gtk/FindBar.cpp
     src/gtk/FileCommands.cpp
     src/gtk/FileWatch.cpp
+    src/gtk/DocumentFile.cpp
     src/gtk/TextFormat.cpp
     src/gtk/SessionUndo.cpp
     src/gtk/Drafts.cpp
@@ -273,6 +279,10 @@ if(REVPAD_BUILD_TESTS)
     add_executable(revpad_review_regression tools/fixtures/ReviewRegression.cpp)
     target_include_directories(revpad_review_regression PRIVATE src/Review)
     target_link_libraries(revpad_review_regression PRIVATE revpad_app)
+    add_executable(revpad_review_fixes tools/fixtures/ReviewFixes.cpp)
+    target_link_libraries(revpad_review_fixes PRIVATE revpad_app lexilla)
+    add_test(NAME review_fixes COMMAND revpad_review_fixes)
+    set_tests_properties(review_fixes PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
     add_executable(revpad_gtk_regression tools/fixtures/LinuxEditorRegression.cpp)
     target_link_libraries(revpad_gtk_regression PRIVATE revpad_app lexilla)
     add_test(NAME editor_core COMMAND revpad_gtk_regression --core)

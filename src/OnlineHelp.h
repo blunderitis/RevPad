@@ -1,3 +1,3 @@
 #pragma once
 
-inline constexpr char OnlineHelpUrl[] = "https://mandala-dev.github.io/revpad/docs/";
+inline constexpr char OnlineHelpUrl[] = "https://blunderitis.github.io/revpad/docs/";

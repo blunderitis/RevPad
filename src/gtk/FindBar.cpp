@@ -160,7 +160,6 @@ void FindBar::replace(bool all)
     if (text.empty())
         return;
     std::string with = gtk_entry_get_text(GTK_ENTRY(replacement));
-    if (regexEnabled()) with = expandReplacementEscapes(with);
     setFlags();
     if (!all)
     {
@@ -180,6 +179,8 @@ void FindBar::replace(bool all)
     std::string message = count ? "Replaced " + std::to_string(count) : "No matches";
     if (editor.Status() == Scintilla::Status::RegEx)
         message = "Invalid regular expression";
+    else if (count < 0)
+        message = "Too many replacements. Narrow the search and try again.";
     gtk_label_set_text(GTK_LABEL(status), message.c_str());
 }
 

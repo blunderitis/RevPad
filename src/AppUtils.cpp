@@ -153,7 +153,7 @@ bool CAppUtils::CheckForUpdate(bool force)
 {
     bool bNewerAvailable = false;
     // check for newer versions
-    if (CIniSettings::Instance().GetInt64(L"updatecheck", L"auto", TRUE) != FALSE)
+    if (force || CIniSettings::Instance().GetInt64(L"updatecheck", L"auto", TRUE) != FALSE)
     {
         time_t now;
         time(&now);
@@ -166,7 +166,7 @@ bool CAppUtils::CheckForUpdate(bool force)
 
             std::wstring tempFile = CTempFiles::Instance().GetTempFilePath(true);
 
-            std::wstring sCheckURL = L"https://github.com/mandala-dev/RevPad/releases/latest/download/version.txt";
+            std::wstring sCheckURL = L"https://github.com/blunderitis/RevPad/releases/latest/download/version.txt";
             HRESULT res = URLDownloadToFile(nullptr, sCheckURL.c_str(), tempFile.c_str(), 0, nullptr);
             if (res == S_OK)
             {
@@ -270,10 +270,12 @@ bool CAppUtils::DownloadUpdate(HWND hWnd, bool bInstall)
 
         if (fileDownloader.DownloadFile(m_updateUrl, sDownloadFile))
         {
+            progDlg.Stop();
             if (bInstall)
             {
-                ::ShellExecute(hWnd, L"open", sDownloadFile.c_str(), nullptr, nullptr, SW_SHOW);
-                PostQuitMessage(0);
+                ::SendMessage(hWnd, WM_CLOSE, 0, 0);
+                if (!IsWindow(hWnd))
+                    ::ShellExecute(nullptr, L"open", sDownloadFile.c_str(), nullptr, nullptr, SW_SHOW);
             }
             else
             {
@@ -338,11 +340,11 @@ bool CAppUtils::HasSameMajorVersion( const std::wstring& path )
     // cut off the build version
     if (auto dot = sVer.rfind(L'.'); dot != sVer.npos)
         sVer.resize(dot);
-    // RevPad 1.0 uses the BowPad 2.9.6 language resources.
+    // The distributed, resource-only language packs are pinned to 1.5.0.
     std::wstring appVersion = TEXT(STRPRODUCTVER);
     if (auto dot = appVersion.rfind(L'.'); dot != appVersion.npos)
         appVersion.resize(dot);
-    if (sVer == appVersion || sVer == L"2.9.6")
+    if (sVer == appVersion || sVer == L"1.5.0" || sVer == L"2.9.6")
     {
         // ensure the bitness matches as well
         CAutoFile hFile = CreateFile(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -355,7 +357,7 @@ bool CAppUtils::HasSameMajorVersion( const std::wstring& path )
                 if (imagePtr)
                 {
                     PIMAGE_NT_HEADERS headersPtr = ImageNtHeader(imagePtr);
-                    auto machine = headersPtr->FileHeader.Machine;
+                    const auto machine = headersPtr ? headersPtr->FileHeader.Machine : IMAGE_FILE_MACHINE_UNKNOWN;
                     UnmapViewOfFile(imagePtr);
 #if defined(_M_ARM64)
                     return machine == IMAGE_FILE_MACHINE_ARM64;

@@ -2,7 +2,7 @@
 
 RevPad is especially suited to editing and reviewing **C, C++, Rust, Go, and Scheme**. All five support syntax highlighting, Git change navigation, checkpoints, and review notes. For Scheme, open a `.scm` file or a `.sld` library and press F9 to jump to a change. RevPad can also recognize an extensionless script from its interpreter line or a form such as `(define-library …)`.
 
-**Online help.** Press **F1** or choose **Online Help** in the command palette to open the [RevPad user guide](https://mandala-dev.github.io/revpad/docs/) in your default browser. The Windows ribbon’s question mark and the Mac Help menu open the same guide.
+**Online help.** Press **F1** or choose **Online Help** in the command palette to open the [RevPad user guide](https://blunderitis.github.io/revpad/docs/) in your default browser. The Windows ribbon’s question mark and the Mac Help menu open the same guide.
 
 **Preferences.** Open Preferences from the compact toolbar or press Ctrl+Alt+Comma (Command+Option+Comma on macOS). Type part of a setting name and click its checkbox to change it. Changes are saved immediately.
 
@@ -104,7 +104,7 @@ The console shows `(9 16 25)` and `50`. Enter `(sum-of-squares '(5 12))` in the 
 
 The first evaluation offers **Install**, **Use Existing** or **Cancel**. On Windows choose Yes to install or No to select an executable. Editing, navigation and Git review work offline without the tools.
 
-- **Install Plague Scheme** downloads the [editor-v1 package](https://github.com/mandala-dev/plague-scheme/releases/tag/editor-v1) for Windows x86, x64 or ARM64, Linux x64, or Apple Silicon. RevPad uses curl and tar, checks the archive against the SHA-256 digest built into the editor and installs both executables in its data directory under `scheme/editor-v1`. The Mac tools are ad hoc signed and have no Apple notarization.
+- **Install Plague Scheme** downloads the [editor-v1 package](https://github.com/blunderitis/plague-scheme/releases/tag/editor-v1) for Windows x86, x64 or ARM64, Linux x64, or Apple Silicon. RevPad uses curl and tar, checks the archive against the SHA-256 digest built into the editor and installs both executables in its data directory under `scheme/editor-v1`. The Mac tools are ad hoc signed and have no Apple notarization.
 - **Choose Scheme Interpreter** selects an existing `pscm-eval` with `--editor` support. Keep the matching `pscm` beside it for F7. RevPad checks your selection, its managed tools and then PATH. Both commands are in the command palette under **Ctrl+Shift+P**.
 - A session keeps definitions for each workspace until you reset it, replace the interpreter or quit. Without an open folder, the script’s directory identifies the session. **Clear** erases the visible history. **Reset** forgets definitions. **Stop** interrupts execution and ends the interrupted evaluator session.
 - Run only code you trust. Scheme runs in a separate process with your account’s file permissions. Evaluation has a five-million-step budget, a 30-second timeout and a 1 MiB submission limit including source offsets. Standalone source files, libraries and includes use Plague Scheme’s 64 KiB file limit. Enter expressions in the console. Scheme `read` on standard input sees end of file.
@@ -143,7 +143,7 @@ Open a Git workspace and press **Alt+Shift+F8**. In the example below, `scale` g
 
 ## Install
 
-On Windows x64, choose **RevPad-2.2-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
+On Windows x64, choose **RevPad-2.2-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/blunderitis/RevPad/releases/latest)
 
 ## Build
 
@@ -218,6 +218,6 @@ XDG_DATA_DIRS="$(brew --prefix)/share:/usr/local/share:/usr/share" \
 
 ## Project
 
-RevPad is independently maintained by mandala-dev and developed using OpenAI Codex. It is a fork of BowPad 2.9.6 by Stefan Küng and contributors and retains BowPad's GPLv3 license. [BowPad](https://github.com/stefankueng/BowPad/tree/2.9.6) · [Release history](../CHANGELOG.md) · [License](../LICENSE)
+RevPad is independently maintained by blunderitis and developed using OpenAI Codex. It is a fork of BowPad 2.9.6 by Stefan Küng and contributors and retains BowPad's GPLv3 license. [BowPad](https://github.com/stefankueng/BowPad/tree/2.9.6) · [Release history](../CHANGELOG.md) · [License](../LICENSE)
 
 Code Review uses Cppcheck 2.22.0 by the Cppcheck team for C/C++ analysis. RevPad uses its token and symbol data to find possible duplicate functions and flag magic numbers in conditions. [Cppcheck source](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045)

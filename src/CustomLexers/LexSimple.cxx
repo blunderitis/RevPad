@@ -601,7 +601,7 @@ void SCI_METHOD LexerSimple::Fold(Sci_PositionU startPos, Sci_Position length, i
         bool atEOL     = (ch == '\r' && chNext != '\n') || (ch == '\n');
 
         // fold comments
-        if (options.foldComments && (style == SimpleStyles::Comment) || (style == SimpleStyles::CommentLine))
+        if (options.foldComments && (style == SimpleStyles::Comment || style == SimpleStyles::CommentLine))
         {
             if (style != stylePrev)
             {

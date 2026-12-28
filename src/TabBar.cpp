@@ -49,7 +49,6 @@ CTabBar::CTabBar(HINSTANCE hInst)
     , m_tabID(0)
     , m_ctrlID(-1)
     , m_bIsDragging(false)
-    , m_bIsDraggingInside(false)
     , m_nSrcTab(-1)
     , m_nTabDragged(-1)
     , m_tabBarDefaultProc(nullptr)
@@ -897,7 +896,10 @@ LRESULT CTabBar::RunProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
                 // scrIndex  = this->_nTabDragged
                 TBHDR nmHdr{};
                 nmHdr.hdr.hwndFrom = *this;
-                nmHdr.hdr.code     = m_bIsDraggingInside ? TCN_TABDROPPED : TCN_TABDROPPEDOUTSIDE;
+                RECT bounds{};
+                GetClientRect(hwnd, &bounds);
+                const POINT drop{xPos, yPos};
+                nmHdr.hdr.code = PtInRect(&bounds, drop) ? TCN_TABDROPPED : TCN_TABDROPPEDOUTSIDE;
                 nmHdr.hdr.idFrom   = reinterpret_cast<UINT_PTR>(this);
                 nmHdr.tabOrigin    = m_nTabDragged;
                 ::SendMessage(m_hParent, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&nmHdr));
@@ -920,11 +922,14 @@ LRESULT CTabBar::RunProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             m_whichCloseClickDown = -1;
         }
         break;
+        case WM_CANCELMODE:
         case WM_CAPTURECHANGED:
         {
             if (m_bIsDragging)
             {
                 m_bIsDragging = false;
+                UnregisterHotKey(hwnd, 0);
+                if (::GetCapture() == hwnd) ::ReleaseCapture();
                 return TRUE;
             }
         }
@@ -1212,7 +1217,6 @@ void CTabBar::ExchangeItemData(POINT point)
     // if (hitinfo.flags != TCHT_NOWHERE)
     if (nTab != -1)
     {
-        m_bIsDraggingInside = true;
 
         if (nTab != m_nTabDragged)
         {
@@ -1268,10 +1272,6 @@ void CTabBar::ExchangeItemData(POINT point)
             nmHdr.tabOrigin    = nTab;
             ::SendMessage(m_hParent, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&nmHdr));
         }
-    }
-    else
-    {
-        m_bIsDraggingInside = false;
     }
 }
 

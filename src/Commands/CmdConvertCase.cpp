@@ -38,22 +38,18 @@ bool ChangeCase(Scintilla::ScintillaCall&                  scintillaCall,
             selEnd       = scintillaCall.LineEndPosition(curLine);
         }
 
-        auto          strBuf = std::make_unique<char[]>(abs(selEnd - selStart) + 5);
-        Sci_TextRange rangeStart{};
-        rangeStart.chrg.cpMin = static_cast<Sci_PositionCR>(selStart);
-        rangeStart.chrg.cpMax = static_cast<Sci_PositionCR>(selEnd);
-        rangeStart.lpstrText  = strBuf.get();
-        scintillaCall.GetTextRange(&rangeStart);
-
-        std::wstring selText = CUnicodeUtils::StdGetUnicode(strBuf.get());
+        const auto text = scintillaCall.StringOfRange({selStart, selEnd});
+        std::wstring selText = CUnicodeUtils::StdGetUnicode(text, false);
+        if (!text.empty() && selText.empty()) continue;
         changeFunc(selText);
-        std::string sUpper = CUnicodeUtils::StdGetUTF8(selText);
+        std::string sUpper = CUnicodeUtils::StdGetUTF8(selText, false);
+        if (!text.empty() && sUpper.empty()) continue;
 
         scintillaCall.SetTargetStart(selStart);
         scintillaCall.SetTargetEnd(selEnd);
-        scintillaCall.ReplaceTarget(-1, sUpper.c_str());
+        scintillaCall.ReplaceTarget(sUpper);
         scintillaCall.SetSelectionNStart(i, selStart);
-        scintillaCall.SetSelectionNEnd(i, selEnd);
+        scintillaCall.SetSelectionNEnd(i, selStart + sUpper.size());
     }
     scintillaCall.EndUndoAction();
 
@@ -62,10 +58,10 @@ bool ChangeCase(Scintilla::ScintillaCall&                  scintillaCall,
 
 bool CCmdConvertUppercase::Execute()
 {
-    return ChangeCase(CCmdConvertUppercase::Scintilla(), [](auto& selText) { CharUpper(selText.data()); });
+    return ChangeCase(CCmdConvertUppercase::Scintilla(), [](auto& selText) { CharUpperBuffW(selText.data(), static_cast<DWORD>(selText.size())); });
 }
 
 bool CCmdConvertLowercase::Execute()
 {
-    return ChangeCase(CCmdConvertLowercase::Scintilla(), [](auto& selText) { CharLower(selText.data()); });
+    return ChangeCase(CCmdConvertLowercase::Scintilla(), [](auto& selText) { CharLowerBuffW(selText.data(), static_cast<DWORD>(selText.size())); });
 }

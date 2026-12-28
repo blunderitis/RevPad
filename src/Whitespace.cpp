@@ -6,10 +6,10 @@
 
 namespace
 {
-void trim(Scintilla::ScintillaCall& editor)
+void trim(Scintilla::ScintillaCall& editor, bool entireDocument)
 {
-    auto start = editor.SelectionEmpty() ? 0 : editor.SelectionStart();
-    auto limit = editor.SelectionEmpty() ? editor.Length() : editor.SelectionEnd();
+    auto start = entireDocument || editor.SelectionEmpty() ? 0 : editor.SelectionStart();
+    auto limit = entireDocument || editor.SelectionEmpty() ? editor.Length() : editor.SelectionEnd();
     auto first = editor.LineFromPosition(start);
     for (auto line = editor.LineFromPosition(limit); line >= first; --line)
     {
@@ -107,8 +107,8 @@ bool editWhitespace(Scintilla::ScintillaCall& editor, WhitespaceEdit command)
         return false;
     editor.BeginUndoAction();
     bool handled = true;
-    if (command == WhitespaceEdit::Trim)
-        trim(editor);
+    if (command == WhitespaceEdit::Trim || command == WhitespaceEdit::TrimDocument)
+        trim(editor, command == WhitespaceEdit::TrimDocument);
     else
         handled = convert(editor, command == WhitespaceEdit::TabsToSpaces);
     editor.EndUndoAction();

@@ -71,9 +71,9 @@ msgid "&Search for:"
 msgstr "&Sök efter:"
 
 #. Resource IDs: (9)
-msgid "<a href=\"https://github.com/mandala-dev/RevPad/releases\">Full details about this update</a>"
+msgid "<a href=\"https://github.com/blunderitis/RevPad/releases\">Full details about this update</a>"
 msgstr ""
-"<a href=\"https://github.com/mandala-dev/RevPad/releases\">Utförlig "
+"<a href=\"https://github.com/blunderitis/RevPad/releases\">Utförlig "
 "information om denna uppdatering</a>"
 
 #. Resource IDs: (103)

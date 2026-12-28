@@ -93,11 +93,6 @@ public:
     UINT    GetCmdId() override { return cmdSaveAuto; }
 
     HRESULT IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const PROPVARIANT* pPropVarCurrentValue, PROPVARIANT* pPropVarNewValue) override;
-    void    TabNotify(TBHDR* ptbHdr) override;
-    void    ScintillaNotify(SCNotification* pScn) override;
-
-private:
-    void Save() const;
 };
 
 class CCmdSaveAs : public ICommand

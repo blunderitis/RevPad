@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include "RevPad.h"
 #include "AppUtils.h"
 #include "CmdBookmarks.h"
 #include "ScintillaWnd.h"
@@ -73,6 +74,9 @@ void CCmdBookmarks::OnDocumentClose(DocID id)
             return;
     }
 
+    CScintillaWnd scratch(g_hRes);
+    if (!scratch.InitScratch(g_hRes)) return;
+    scratch.Scintilla().SetDocPointer(doc.m_document);
     // look if the path is already in our list
     bool                bModified = (m_bookmarks.erase(docPath) > 0);
 
@@ -80,7 +84,7 @@ void CCmdBookmarks::OnDocumentClose(DocID id)
     std::vector<sptr_t> bookmarkLines;
     for (sptr_t line = -1;;)
     {
-        line = Scintilla().MarkerNext(line + 1, (1 << MARK_BOOKMARK));
+        line = scratch.Scintilla().MarkerNext(line + 1, (1 << MARK_BOOKMARK));
         if (line < 0)
             break;
         bookmarkLines.push_back(line);

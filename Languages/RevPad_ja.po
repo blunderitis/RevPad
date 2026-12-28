@@ -83,10 +83,10 @@ msgstr "単語として検索(&w)"
 
 #. Resource IDs: (9)
 msgid ""
-"<a href=\"https://github.com/mandala-dev/RevPad/releases\">Full "
+"<a href=\"https://github.com/blunderitis/RevPad/releases\">Full "
 "details about this update</a>"
 msgstr ""
-"<a href=\"https://github.com/mandala-dev/RevPad/releases\">このアッ"
+"<a href=\"https://github.com/blunderitis/RevPad/releases\">このアッ"
 "プデートの詳細</a>"
 
 #. Resource IDs: (3754)

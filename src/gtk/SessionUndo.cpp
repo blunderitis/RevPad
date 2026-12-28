@@ -4,6 +4,9 @@
 
 namespace
 {
+constexpr size_t maxUndoBytes = 1024 * 1024;
+constexpr int maxUndoActions = 8192;
+
 std::string fingerprint(Scintilla::ScintillaCall& editor)
 {
     return contentDigest({static_cast<const char*>(editor.CharacterPointer()), static_cast<size_t>(editor.Length())});
@@ -13,7 +16,14 @@ std::string fingerprint(Scintilla::ScintillaCall& editor)
 std::string sessionUndoHistory(Scintilla::ScintillaCall& editor)
 {
     int count = editor.UndoActions();
-    if (count == 0 || editor.UndoSequence() != 0) return {};
+    if (count <= 0 || count > maxUndoActions || editor.UndoSequence() != 0) return {};
+    size_t remaining = maxUndoBytes;
+    for (int i = 0; i < count; ++i)
+    {
+        auto bytes = static_cast<size_t>(editor.UndoActionText(i, nullptr));
+        if (bytes > remaining) return {};
+        remaining -= bytes;
+    }
     GVariantBuilder edits;
     g_variant_builder_init(&edits, G_VARIANT_TYPE("a(ixs)"));
     for (int i = 0; i < count; ++i)
@@ -40,7 +50,7 @@ std::string sessionUndoHistory(Scintilla::ScintillaCall& editor)
 
 bool restoreSessionUndo(Scintilla::ScintillaCall& editor, const std::string& history)
 {
-    if (history.empty()) return false;
+    if (history.empty() || history.size() > 2 * maxUndoBytes) return false;
     auto* value = g_variant_parse(G_VARIANT_TYPE("(siiiia(ixs))"), history.c_str(), nullptr, nullptr, nullptr);
     if (!value) return false;
     int current, savePoint, detach, tentative;
@@ -48,7 +58,7 @@ bool restoreSessionUndo(Scintilla::ScintillaCall& editor, const std::string& his
     GVariantIter* iterator;
     g_variant_get(value, "(&siiiia(ixs))", &hash, &current, &savePoint, &detach, &tentative, &iterator);
     auto count = g_variant_iter_n_children(iterator);
-    bool valid = count <= G_MAXINT && EditorHistory::ValidIndices(count, current, savePoint, tentative, detach) &&
+    bool valid = count <= maxUndoActions && EditorHistory::ValidIndices(count, current, savePoint, tentative, detach) &&
                  fingerprint(editor) == hash;
     std::vector<EditorHistory::Action> edits;
     int type;

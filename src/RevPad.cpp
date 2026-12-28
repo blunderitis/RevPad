@@ -17,6 +17,7 @@
 
 #include "stdafx.h"
 #include "RevPad.h"
+#include "WindowsFile.h"
 #include "MainWindow.h"
 #include "CmdLineParser.h"
 #include "KeyboardShortcutHandler.h"
@@ -97,7 +98,7 @@ static void LoadLanguage()
             // try downloading the new language dll right now
             // so the user gets the selected language immediately after
             // updating BowPad
-            std::wstring sLangURL = CStringUtils::Format(L"https://github.com/mandala-dev/RevPad/raw/v1.5/Languages/%s/RevPad_%s.lang", LANGPLAT, lang.c_str());
+            std::wstring sLangURL = CStringUtils::Format(L"https://github.com/blunderitis/RevPad/raw/v1.5/Languages/%s/RevPad_%s.lang", LANGPLAT, lang.c_str());
 
             // note: text below is in English and not translatable because
             // we try to download the translation file here, so there's no
@@ -281,77 +282,42 @@ static void ForwardToOtherInstance(HWND hBowPadWnd, LPCTSTR lpCmdLine, CCmdLineP
     else
         Sleep(500);
 
-    size_t cmdLineLen = wcslen(lpCmdLine);
-    if (cmdLineLen)
+    if (!lpCmdLine || !*lpCmdLine) return;
+    // The /wait caller supplied a rewritten command line including its
+    // generated mutex. Resolve positional and /path: arguments here while
+    // they are still relative to the launching process.
+    int count = 0;
+    auto args = CommandLineToArgvW(parser.HasKey(L"wait") ? lpCmdLine : GetCommandLineW(), &count);
+    if (!args) return;
+    OnOutOfScope(LocalFree(args));
+    std::wstring command;
+    for (int i = 0; i < count; ++i)
     {
-        COPYDATASTRUCT cds = {};
-        cds.dwData         = CD_COMMAND_LINE;
-        if (!parser.HasVal(L"path") && !parser.HasKey(L"wait"))
+        std::wstring value = args[i];
+        if (i && (value == L"/z" || value == L"-z"))
         {
-            // create our own command line with all paths converted to long/full paths
-            // since the CWD of the other instance is most likely different
-            int                nArgs;
-            std::wstring       sCmdLine;
-            const std::wstring commandLine = GetCommandLineW();
-            LPWSTR*            szArgList   = CommandLineToArgvW(commandLine.c_str(), &nArgs);
-            if (szArgList)
-            {
-                OnOutOfScope(LocalFree(szArgList););
-                bool bOmitNext = false;
-                for (int i = 0; i < nArgs; i++)
-                {
-                    if (bOmitNext)
-                    {
-                        bOmitNext = false;
-                        continue;
-                    }
-                    if ((szArgList[i][0] != '/') && (szArgList[i][0] != '-'))
-                    {
-                        std::wstring path = szArgList[i];
-                        CPathUtils::NormalizeFolderSeparators(path);
-                        path = CPathUtils::GetLongPathname(path);
-                        if (!PathFileExists(path.c_str()))
-                        {
-                            auto pathPos = commandLine.find(szArgList[i]);
-                            if (pathPos != std::wstring::npos)
-                            {
-                                auto tempPath = commandLine.substr(pathPos);
-                                if (PathFileExists(tempPath.c_str()))
-                                {
-                                    CPathUtils::NormalizeFolderSeparators(tempPath);
-                                    path = CPathUtils::GetLongPathname(tempPath);
-                                    sCmdLine += L"\"" + path + L"\" ";
-                                    break;
-                                }
-                            }
-                        }
-                        sCmdLine += L"\"" + path + L"\" ";
-                    }
-                    else
-                    {
-                        if (wcscmp(&szArgList[i][1], L"z") == 0)
-                            bOmitNext = true;
-                        else
-                        {
-                            sCmdLine += szArgList[i];
-                            sCmdLine += L" ";
-                        }
-                    }
-                }
-            }
-            auto ownCmdLine = std::make_unique<wchar_t[]>(sCmdLine.size() + 2);
-            wcscpy_s(ownCmdLine.get(), sCmdLine.size() + 2, sCmdLine.c_str());
-            cds.cbData = static_cast<DWORD>((sCmdLine.size() + 1) * sizeof(wchar_t));
-            cds.lpData = ownCmdLine.get();
-            SendMessage(hBowPadWnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds));
+            ++i;
+            continue;
         }
-        else
+        if (_wcsnicmp(value.c_str(), L"/path:", 6) == 0 || _wcsnicmp(value.c_str(), L"-path:", 6) == 0)
         {
-            cds.cbData = static_cast<DWORD>((cmdLineLen + 1) * sizeof(wchar_t));
-            cds.lpData = static_cast<PVOID>(const_cast<LPWSTR>(lpCmdLine));
-            SendMessage(hBowPadWnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds));
+            command += L"/path:";
+            value = value.substr(6);
         }
+        else if (i && (value.starts_with(L"/") || value.starts_with(L"-")))
+        {
+            command += value + L" ";
+            continue;
+        }
+        CPathUtils::NormalizeFolderSeparators(value);
+        value = CPathUtils::GetLongPathname(value);
+        command += L"\"" + value;
+        // A trailing backslash would escape the closing quote in CommandLineToArgvW.
+        if (value.ends_with(L'\\')) command += L'\\';
+        command += L"\" ";
     }
+    COPYDATASTRUCT cds{CD_COMMAND_LINE, static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)), command.data()};
+    SendMessage(hBowPadWnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds));
 }
 
 static HWND FindAndWaitForBowPad()
@@ -521,10 +487,10 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
         if (ShellExecuteEx(&shExecInfo))
             return 0;
     }
-    if (bAlreadyRunning && !parser->HasKey(L"multiple") && !parser->HasKey(L"wait"))
+    if (bAlreadyRunning && !parser->HasKey(L"multiple") && !parser->HasKey(L"wait") && !parser->HasKey(L"elevate"))
     {
         HWND hBowPadWnd = FindAndWaitForBowPad();
-        if (hBowPadWnd)
+        if (hBowPadWnd && IsWindowEnabled(hBowPadWnd))
         {
             ForwardToOtherInstance(hBowPadWnd, lpCmdLine, *parser);
             return 0;
@@ -569,8 +535,10 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
         std::wstring modPath = CPathUtils::GetModulePath();
         newCommandLine       = L"\"" + modPath + L"\" " + newCommandLine;
 
-        if (!bAlreadyRunning)
+        HWND waitWindow = bAlreadyRunning ? FindAndWaitForBowPad() : nullptr;
+        if (!waitWindow || !IsWindowEnabled(waitWindow))
         {
+            newCommandLine += L" /multiple";
             // Create the event before launching so even a fast startup cannot lose the signal.
             CAutoGeneralHandle ready = CreateEvent(nullptr, TRUE, FALSE, (sMutex + L"_").c_str());
             if (!ready)
@@ -596,7 +564,7 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
         }
         else
         {
-            HWND hBowPadWnd = FindAndWaitForBowPad();
+            HWND hBowPadWnd = waitWindow;
             if (hBowPadWnd)
             {
                 // there's already a BP process running: tell it to open the file
@@ -624,31 +592,11 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
 
     if (parser->HasKey(L"elevate") && parser->HasVal(L"savepath") && parser->HasVal(L"path"))
     {
-        // note: MoveFileEx won't work for some reason, but
-        // writing to the target file will.
-        BOOL ret = FALSE;
-        {
-            CAutoFile hRead = CreateFile(parser->GetVal(L"path"), GENERIC_READ, FILE_SHARE_DELETE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (hRead)
-            {
-                CAutoFile hWrite = CreateFile(parser->GetVal(L"savepath"), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (hWrite)
-                {
-                    DWORD dwRead  = 0;
-                    DWORD dwWrite = 0;
-                    BYTE  buffer[4096]{};
-
-                    ret = ReadFile(hRead, buffer, sizeof(buffer) - 1, &dwRead, nullptr);
-                    while (ret && dwRead)
-                    {
-                        WriteFile(hWrite, buffer, dwRead, &dwWrite, nullptr);
-                        ret = ReadFile(hRead, buffer, sizeof(buffer) - 1, &dwRead, nullptr);
-                    }
-                }
-            }
-        }
-        DeleteFile(parser->GetVal(L"path"));
-        return ret;
+        FILETIME stamp{};
+        if (!parser->HasVal(L"stamp") ||
+            swscanf_s(parser->GetVal(L"stamp"), L"%lu-%lu", &stamp.dwHighDateTime, &stamp.dwLowDateTime) != 2)
+            return ERROR_INVALID_PARAMETER;
+        return static_cast<int>(WindowsFile::Install(parser->GetVal(L"path"), parser->GetVal(L"savepath"), &stamp));
     }
 
     auto mainWindow = std::make_unique<CMainWindow>(g_hRes);

@@ -111,8 +111,10 @@ void CCmdSessionLoad::OnClose()
             std::copy(pos.m_lineStateVector.begin(), pos.m_lineStateVector.end() - 1, std::ostream_iterator<size_t, wchar_t>(out, L";"));
             out << pos.m_lineStateVector.back();
         }
-        if (!pos.m_undoData.m_actions.empty())
+        if (!pos.m_undoData.m_actions.empty() && !pos.m_undoData.content.empty())
         {
+            settings.SetString(sessionSection(), CStringUtils::Format(L"undocontent%d", index).c_str(),
+                               CUnicodeUtils::StdGetUnicode(pos.m_undoData.content).c_str());
             settings.SetInt64(sessionSection(), CStringUtils::Format(L"undonumactions%d", index).c_str(), static_cast<int>(pos.m_undoData.m_actions.size()));
             settings.SetInt64(sessionSection(), CStringUtils::Format(L"undocurrentaction%d", index).c_str(), pos.m_undoData.m_currentAction);
             settings.SetInt64(sessionSection(), CStringUtils::Format(L"undosavepoint%d", index).c_str(), pos.m_undoData.m_savePoint);
@@ -265,9 +267,11 @@ void CCmdSessionLoad::RestoreSavedSession() const
             stringtok(pos.m_lineStateVector, folds, true, L";", false);
         }
         auto numUndoActions = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undonumactions%d", fileNum).c_str(), 0));
-        if (numUndoActions > 0)
+        const auto content = settings.GetString(sessionSection(), CStringUtils::Format(L"undocontent%d", fileNum).c_str(), L"");
+        if (content && *content && numUndoActions > 0 && numUndoActions <= CUndoData::maxActions)
         {
             CUndoData undoData;
+            undoData.content = CUnicodeUtils::StdGetUTF8(content);
             undoData.m_currentAction = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undocurrentaction%d", fileNum).c_str(), 0));
             undoData.m_savePoint     = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undosavepoint%d", fileNum).c_str(), 0));
             undoData.m_tentative     = static_cast<int>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undotentative%d", fileNum).c_str(), 0));
@@ -400,8 +404,9 @@ bool CCmdSessionRestoreLast::Execute()
         return false;
     const SessionItem si  = m_docStates.back();
     const auto&       pos = si.posData;
-    if (OpenFile(si.path.c_str(), OpenFlags::AddToMRU))
-        RestoreCurrentPos(pos);
+    if (OpenFile(si.path.c_str(), OpenFlags::AddToMRU) < 0)
+        return false;
+    RestoreCurrentPos(pos);
     m_docStates.pop_back();
     return true;
 }

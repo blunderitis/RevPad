@@ -4,6 +4,7 @@
 #include "ExecutablePath.h"
 #endif
 #include <cstdio>
+#include <csignal>
 #include <sys/wait.h>
 #include <string>
 #include <vector>
@@ -95,9 +96,12 @@ int main(int argc, char** argv)
             while (waitpid(child, &childStatus, 0) < 0 && errno == EINTR) {}
             return WIFEXITED(childStatus) ? WEXITSTATUS(childStatus) : 1;
         }
+        // The waiting shell may interrupt its foreground process group.
+        if (setsid() < 0) { perror("RevPad --wait"); return 1; }
         close(sockets[0]);
     }
     LauncherWait caller(sockets[1]);
+    std::signal(SIGPIPE, SIG_IGN);
     auto* app = createRevPadApplication();
     if (wait) g_object_set_data(G_OBJECT(app), "launcher-wait", &caller);
     int status = g_application_run(G_APPLICATION(app), argc, normalized.data());

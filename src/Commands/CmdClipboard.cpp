@@ -134,6 +134,9 @@ std::string              ClipboardBase::GetHtmlSelection() const
                 case '"':
                     cs = "&quot;";
                     break;
+                case '&':
+                    cs = "&amp;";
+                    break;
                 case '<':
                     cs = "&lt;";
                     break;
@@ -248,13 +251,10 @@ void ClipboardBase::SetLexerFromClipboard() const
 
 bool CCmdCut::Execute()
 {
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    const auto html = shift ? GetHtmlSelection() : std::string{};
     Scintilla().CutAllowLine();
-    bool bShift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-    if (bShift)
-    {
-        std::string sHtml = GetHtmlSelection();
-        AddHtmlStringToClipboard(sHtml);
-    }
+    if (shift) AddHtmlStringToClipboard(html);
     AddLexerToClipboard();
     return true;
 }

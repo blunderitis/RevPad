@@ -11,13 +11,14 @@
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   IgnorableNamespaces="uap uap2 uap3 rescap desktop uap10">
+  <!-- Keep the registered shell package name and publisher stable across GitHub account renames. -->
   <Identity Name="MandalaDev.RevPad.Shell" ProcessorArchitecture="$Architecture$"
             Publisher="CN=mandala-dev"
             Version="$Version$" />
   <Properties>
     <DisplayName>RevPad</DisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <PublisherDisplayName>mandala-dev</PublisherDisplayName>
+    <PublisherDisplayName>blunderitis</PublisherDisplayName>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
   <Resources>

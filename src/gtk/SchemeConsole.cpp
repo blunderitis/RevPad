@@ -69,7 +69,7 @@ struct Console
         auto* dialog = gtk_message_dialog_new(GTK_WINDOW(frame), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
             GTK_BUTTONS_NONE, "Install Plague Scheme?");
         auto text = "Download the evaluator and Scheme-to-C compiler (" + Runtime::downloadSize() +
-                    ") from mandala-dev/plague-scheme on GitHub for this user. Scheme code runs with your permissions.";
+                    ") from blunderitis/plague-scheme on GitHub for this user. Scheme code runs with your permissions.";
         if (Runtime::package().empty()) text = "Select a local pscm-eval with editor support for this platform.";
         gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", text.c_str());
         gtk_dialog_add_buttons(GTK_DIALOG(dialog), "_Cancel", GTK_RESPONSE_CANCEL, "_Use Existing…", GTK_RESPONSE_YES, nullptr);
@@ -81,10 +81,10 @@ struct Console
         job.install = true;
         return true;
     }
-    void start(Request job, bool interactive = false)
+    bool start(Request job, bool interactive = false)
     {
         if (runtime.busy()) throw std::runtime_error("Scheme is busy. Press Stop to cancel.");
-        if (!prepare(job)) return;
+        if (!prepare(job)) return false;
         if (job.install) append("Downloading and verifying Plague Scheme…");
         if (interactive) append("> " + job.source);
         else if (job.action != Operation::Install)
@@ -103,6 +103,7 @@ struct Console
             self.finish(std::move(*result));
             return G_SOURCE_REMOVE;
         }, this);
+        return true;
     }
     void finish(Response result)
     {
@@ -157,7 +158,7 @@ struct Console
                 rows.push_back({match.label, match.file.string() + ":" + std::to_string(match.line)});
             index = chooseRow(GTK_WINDOW(frame), "Scheme", "Search names or files", "_Go", rows);
         }
-        if (index >= 0) open(frame, results[index].file, results[index].line, 1);
+        if (index >= 0) open(frame, results[index].file, results[index].line, results[index].column);
     }
     void command(std::string_view cmd)
     {
@@ -186,7 +187,11 @@ struct Console
                 partial = job.source + "\n";
                 append("… " + line);
             }
-            else { start(std::move(job), true); partial.clear(); }
+            else
+            {
+                if (!start(std::move(job), true)) return;
+                partial.clear();
+            }
             gtk_entry_set_text(GTK_ENTRY(entry), "");
             return;
         }
@@ -226,7 +231,9 @@ Console* get(GtkWidget* frame)
 const Scheme::Names* schemeNames(GtkWidget* frame)
 {
     auto* self = get(frame);
-    return self ? &self->completions.get(self->context(frame).workspace) : nullptr;
+    if (!self) return nullptr;
+    const auto tab = self->context(frame);
+    return &self->completions.get(tab.workspace, tab.file);
 }
 
 void schemeCommand(GtkWidget* frame, std::string_view cmd)

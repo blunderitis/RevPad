@@ -4,6 +4,7 @@
 #include <set>
 #include <filesystem>
 #include <future>
+#include <memory>
 #include <map>
 #include <optional>
 #include <string>
@@ -28,15 +29,18 @@ class CompletionIndex
     fs::path root, scanning;
     Names names;
     std::future<Names> pending;
+    std::shared_ptr<std::atomic_bool> cancelled;
     std::chrono::steady_clock::time_point refreshed{};
 public:
-    const Names& get(const fs::path& workspace);
+    ~CompletionIndex() { if (cancelled) *cancelled = true; }
+    const Names& get(const fs::path& workspace, const fs::path& current = {});
 };
 
 struct Span
 {
     size_t start, end; // UTF-8 byte offsets, end exclusive
     int line, last;
+    int column; // 1-based byte column for Scintilla
 };
 using Callers = std::map<std::string, std::vector<std::pair<fs::path, int>>, std::less<>>;
 Callers findCallers(const fs::path& root, const std::set<std::string>& names, const std::atomic_bool& stop);
@@ -67,13 +71,14 @@ class Source
     };
     std::string_view text;
     std::vector<Node> nodes;
-    size_t at = 0;
+    size_t at = 0, lineStart = 0;
     int line = 1;
     void advance();
     void problem(std::string message);
     void ignoreSpace();
     void datum(int parent, int depth, bool literal);
     void index();
+    void indexRecordProcedures(int type, int end);
     bool isCall(int index) const;
     friend Callers findCallers(const fs::path&, const std::set<std::string>&, const std::atomic_bool&);
     std::string_view token(int i) const;
@@ -109,7 +114,7 @@ public:
 struct Match
 {
     fs::path file;
-    int line;
+    int line, column;
     std::string label;
 };
 enum class Query { Definitions, References, Callers, Symbols };

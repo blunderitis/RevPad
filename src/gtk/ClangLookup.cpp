@@ -95,7 +95,11 @@ public:
         g_object_unref(process);
     }
 
-    void stop() { g_subprocess_force_exit(process); }
+    void stop()
+    {
+        g_cancellable_cancel(io.get());
+        g_subprocess_force_exit(process);
+    }
 
     void initialize(const std::string& root)
     {
@@ -200,6 +204,7 @@ public:
 
 private:
     GSubprocess* process{};
+    std::unique_ptr<GCancellable, decltype(&g_object_unref)> io{g_cancellable_new(), g_object_unref};
     std::thread reader;
     std::mutex mutex;
     std::condition_variable ready;
@@ -249,7 +254,7 @@ private:
         auto readLine = [&](std::string& line) {
             gsize size;
             std::unique_ptr<gchar, decltype(&g_free)> header(
-                g_data_input_stream_read_line(stream.get(), &size, nullptr, nullptr), g_free);
+                g_data_input_stream_read_line(stream.get(), &size, io.get(), nullptr), g_free);
             if (!header)
                 return false;
             line.assign(header.get(), size);
@@ -259,7 +264,7 @@ private:
         {
             std::string body(*length, '\0');
             gsize got = 0;
-            if (!g_input_stream_read_all(G_INPUT_STREAM(stream.get()), body.data(), *length, &got, nullptr, nullptr) || got != *length)
+            if (!g_input_stream_read_all(G_INPUT_STREAM(stream.get()), body.data(), *length, &got, io.get(), nullptr) || got != *length)
                 break;
             Json message(json_tokener_parse(body.c_str()));
             if (!message)

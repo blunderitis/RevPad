@@ -565,6 +565,8 @@
     <ClCompile Include="Commands\CmdEOL.cpp" />
     <ClCompile Include="Commands\CmdFiles.cpp" />
     <ClCompile Include="Commands\CmdFindReplace.cpp" />
+    <ClCompile Include="Commands\FindResults.cpp" />
+    <ClCompile Include="Commands\SearchWorker.cpp" />
     <ClCompile Include="Commands\CmdFolding.cpp" />
     <ClCompile Include="Commands\CmdFont.cpp" />
     <ClCompile Include="Commands\CmdFunctions.cpp" />
@@ -646,11 +648,17 @@
     <ClCompile Include="ImageDiffWin.cpp" />
     <ClCompile Include="ReviewTools.cpp" />
     <ClCompile Include="MainWindow.cpp" />
+    <ClCompile Include="WindowEvents.cpp" />
+    <ClCompile Include="WindowLayout.cpp" />
+    <ClCompile Include="WindowDocuments.cpp" />
+    <ClCompile Include="WindowEditing.cpp" />
+    <ClCompile Include="WindowTabs.cpp" />
     <ClCompile Include="MRU.cpp" />
     <ClCompile Include="PathWatcher.cpp" />
     <ClCompile Include="ProgressBar.cpp" />
     <ClCompile Include="PropertySet.cpp" />
     <ClCompile Include="ScintillaWnd.cpp" />
+    <ClCompile Include="SelectionMatches.cpp" />
     <ClCompile Include="scripting\BasicScriptHost.cpp" />
     <ClCompile Include="scripting\BasicScriptObject.cpp" />
     <ClCompile Include="SettingsDlg.cpp" />

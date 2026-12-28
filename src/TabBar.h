@@ -141,7 +141,6 @@ private:
     int                              m_ctrlID;
 
     bool                             m_bIsDragging;
-    bool                             m_bIsDraggingInside;
     int                              m_nSrcTab;
     int                              m_nTabDragged;
     POINT                            m_draggingPoint; // screen coordinates

@@ -209,35 +209,38 @@ bool CCmdSort::Execute()
     auto lineEnd   = Scintilla().LineFromPosition(selEnd);
 
     auto lineCount = lineEnd - lineStart;
-    if (lineCount <= 1)
+    if (lineCount < 1)
         return true;
 
     if (isRectangular) // Find and sort lines in rectangular selections.
     {
         std::vector<std::wstring> lines;
-        std::vector<sptr_t>       positions;
+        std::vector<std::pair<sptr_t, sptr_t>> ranges;
+        const auto target = Scintilla().DocPointer();
+        const auto revision = Scintilla().UndoCurrent();
         for (sptr_t lineNum = lineStart; lineNum <= lineEnd; ++lineNum)
         {
             auto         lineSelStart = Scintilla().GetLineSelStartPosition(lineNum);
             auto         lineSelEnd   = Scintilla().GetLineSelEndPosition(lineNum);
+            if (lineSelStart < 0 || lineSelEnd < lineSelStart) return false;
             std::wstring line         = CUnicodeUtils::StdGetUnicode(GetTextRange(lineSelStart, lineSelEnd));
             lines.push_back(std::move(line));
-            positions.push_back(lineSelStart);
+            ranges.emplace_back(lineSelStart, lineSelEnd);
         }
 
         // The all important sort bit. Doesn't effect the document yet.
         if (Sort(lines))
         {
-            // Use may want to undo this so make it possible
-            // We're changing the document from here on in.
-
+            if (target != Scintilla().DocPointer() || revision != Scintilla().UndoCurrent() || Scintilla().ReadOnly())
+                return false;
+            // Keep the surrounding columns and empty only the duplicate cells.
+            lines.resize(ranges.size());
             Scintilla().BeginUndoAction();
-            size_t ln = 0;
-            for (sptr_t line = lineStart; line <= lineEnd; ++line, ++ln)
+            for (size_t i = ranges.size(); i-- > 0;)
             {
-                const auto& lineText = CUnicodeUtils::StdGetUTF8(lines[ln]);
-                Scintilla().DeleteRange(positions[ln], lineText.length());
-                Scintilla().InsertText(positions[ln], lineText.c_str());
+                const auto& [start, end] = ranges[i];
+                Scintilla().SetTargetRange(start, end);
+                Scintilla().ReplaceTarget(CUnicodeUtils::StdGetUTF8(lines[i]));
             }
             Scintilla().EndUndoAction();
         }

@@ -52,6 +52,9 @@ std::string keyFor(const std::string& text, const SortOptions& options)
 
 void sortLines(GtkWindow* parent, Scintilla::ScintillaCall& editor)
 {
+    SortOptions options{};
+    if (editor.ReadOnly() || !choose(parent, options)) return;
+    // The dialog runs a nested loop. Only use ranges from the current revision.
     bool rectangle = editor.SelectionIsRectangle();
     if (editor.ReadOnly() || (editor.Selections() > 1 && !rectangle))
         return;
@@ -79,8 +82,7 @@ void sortLines(GtkWindow* parent, Scintilla::ScintillaCall& editor)
             rows.push_back({begin, finish, 0, editor.StringOfRange({finish, next})});
         }
     }
-    SortOptions options{};
-    if (rows.size() < 2 || !choose(parent, options))
+    if (rows.size() < 2)
         return;
     std::vector<Item> items;
     for (const auto& row : rows)

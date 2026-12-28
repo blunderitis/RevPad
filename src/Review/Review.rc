@@ -13,7 +13,7 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "mandala-dev"
+            VALUE "CompanyName", "blunderitis"
             VALUE "FileDescription", "RevPad Code Review"
             VALUE "FileVersion", STRFILEVER
             VALUE "OriginalFilename", "RevPadReview.exe"

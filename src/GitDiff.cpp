@@ -214,6 +214,10 @@ GitOverlay CompareGitText(const std::shared_ptr<const std::string>& baseline, co
         std::count(baseline->begin(), baseline->end(), '\n') >= GitOverlayMaxLines)
         return result;
     const auto oldLines = Lines(*result.baseline), newLines = Lines(current);
+    // Inline highlighting is optional. Bound its cost independently of the
+    // line diff so even dense generated files retain navigable hunks.
+    constexpr size_t maxInlineBytes = 8192;
+    size_t comparisons = 1024 * 1024;
     for (auto edit : Changes(oldLines, newLines, stopping))
     {
         if (stopping)
@@ -233,7 +237,12 @@ GitOverlay CompareGitText(const std::shared_ptr<const std::string>& baseline, co
             if (stopping)
                 return {baseline, {}};
             const auto line     = newLines[edit.newStart + i];
+            if (!comparisons || line.size() + oldLines[edit.oldStart + i].size() > maxInlineBytes)
+                continue;
             auto       oldWords = Words(oldLines[edit.oldStart + i]), newWords = Words(line);
+            const auto cost = (oldWords.size() + 1) * (newWords.size() + 1);
+            if (cost > comparisons) continue;
+            comparisons -= cost;
             for (auto span : Changes(oldWords, newWords, stopping))
             {
                 if (span.newStart == span.newEnd)

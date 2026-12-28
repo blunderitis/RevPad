@@ -47,7 +47,7 @@ LRESULT CAboutDlg::DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam
             InitDialog(hwndDlg, IDI_BOWPAD);
             CTheme::Instance().SetThemeForDialog(*this, CTheme::Instance().IsDarkTheme());
             // initialize the controls
-            m_link.ConvertStaticToHyperlink(hwndDlg, IDC_WEBLINK, L"https://github.com/mandala-dev/RevPad");
+            m_link.ConvertStaticToHyperlink(hwndDlg, IDC_WEBLINK, L"https://github.com/blunderitis/RevPad");
 #ifdef _WIN64
             m_version = std::format(L"RevPad version {}.{}.{}.{} (64-bit)", BP_VERMAJOR, BP_VERMINOR, BP_VERMICRO, BP_VERBUILD);
 #else

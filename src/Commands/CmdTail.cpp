@@ -107,10 +107,22 @@ void CCmdTail::OnTimer(UINT id)
         }
         else
         {
+            const auto previousSize = doc.m_fileSize;
+            const auto previousTime = doc.m_lastWriteTime;
             auto data = ReadNewData(doc);
             if (!data.empty())
             {
+                const auto before = Scintilla().Length();
+                Scintilla().SetReadOnly(false);
                 Scintilla().AppendText(data.size(), data.data());
+                Scintilla().SetReadOnly(true);
+                if (Scintilla().Length() - before != static_cast<Scintilla::Position>(data.size()))
+                {
+                    doc.m_fileSize = previousSize;
+                    doc.m_lastWriteTime = previousTime;
+                    return;
+                }
+                Scintilla().SetSavePoint();
                 Scintilla().ScrollToEnd();
                 Scintilla().EmptyUndoBuffer();
                 doc.m_bIsDirty = false;

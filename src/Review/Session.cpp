@@ -120,7 +120,7 @@ fs::path progressFile(const Session& session, const fs::path& file)
 
 std::string fileVersion(const fs::path& file, bool exact = false)
 {
-    if (fs::is_symlink(file)) return fingerprint(utf8(fs::read_symlink(file)));
+    if (fs::is_symlink(file)) return "link/" + fingerprint(utf8(fs::read_symlink(file)));
     if (!fs::is_regular_file(file)) return "-";
     const auto size = fs::file_size(file);
     if (size > (exact ? checkpointFileLimit : GitOverlayMaxBytes))
@@ -432,27 +432,40 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
         while (std::getline(input, path, '\0'))
         {
             auto file = pathFromUtf8(path);
+            if (stop) throw std::runtime_error("Cancelled");
+            std::error_code ec;
+            const auto status = fs::symlink_status(root / file, ec);
+            if (unborn && status.type() == fs::file_type::not_found) continue;
             auto& item = result[file];
-            // A file removed from the index can be restored as untracked.
-            // Compare that copy against the requested commit before counting it.
-            if (item.kind == 'D' && !snapshot.contains(file) &&
-                fs::is_regular_file(fs::symlink_status(root / file)) && fs::file_size(root / file) <= GitOverlayMaxBytes)
+            try
             {
-                auto base = texts(file, stop).first;
-                auto bytes = read(root / file);
-                if (base == bytes)
-                    result.erase(file);
-                else
+                // A file removed from the index can be restored as untracked.
+                // Compare that copy against the requested commit before counting it.
+                if (item.kind == 'D' && !snapshot.contains(file) &&
+                    fs::is_regular_file(status) && fs::file_size(root / file) <= GitOverlayMaxBytes)
                 {
-                    item.kind = 'M';
-                    countChanges(item, base, bytes, stop);
+                    auto base = texts(file, stop).first;
+                    auto bytes = read(root / file);
+                    if (base == bytes)
+                        result.erase(file);
+                    else
+                    {
+                        item.kind = 'M';
+                        countChanges(item, base, bytes, stop);
+                    }
+                    continue;
                 }
-                continue;
+                item.kind = unborn ? 'A' : '?';
+                item.added = -1;
+                if (progress && fs::is_regular_file(status) && fs::file_size(root / file) <= GitOverlayMaxBytes)
+                    item.added = lines(read(root / file));
             }
-            item.kind = unborn ? 'A' : '?';
-            item.added = -1;
-            if (progress && fs::is_regular_file(fs::symlink_status(root / file)) && fs::file_size(root / file) <= GitOverlayMaxBytes)
-                item.added = lines(read(root / file));
+            catch (const std::exception&)
+            {
+                if (stop) throw;
+                item.added = item.removed = -1;
+                item.version.clear();
+            }
         }
     }
     // A checkpoint is a commit plus just the files which differed from it.
@@ -471,7 +484,8 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
         item.version = id;
         item.kind = id == "-" ? 'A' : version == "-" ? 'D' : 'M';
         item.added = item.removed = 0;
-        if ((id != "-" && fs::file_size(store / checkpoint / id) > GitOverlayMaxBytes) ||
+        if (version.starts_with("link/") ||
+            (id != "-" && fs::file_size(store / checkpoint / id) > GitOverlayMaxBytes) ||
             (version != "-" && fs::file_size(path) > GitOverlayMaxBytes))
             item.added = item.removed = -1;
         else
@@ -487,7 +501,34 @@ Changes Session::changes(const std::atomic_bool& stop, bool progress) const
         for (auto& [file, item] : result)
         {
             if (stop) throw std::runtime_error("Cancelled");
-            item.version = fingerprint(item.version + (staged ? "" : fileVersion(root / file)));
+            try
+            {
+                if (!staged)
+                {
+                    const auto path = root / file;
+                    const auto status = fs::symlink_status(path);
+                    if (fs::is_directory(status))
+                    {
+                        const Git nested{path, stop};
+                        item.version += "gitlink/" + nested({"rev-parse", "--verify", "HEAD"});
+                        item.version += nested({"status", "--porcelain", "--untracked-files=no"});
+                    }
+                    else
+                    {
+                        item.version += fileVersion(path);
+                        if (fs::is_regular_file(status) && (status.permissions() & fs::perms::owner_exec) != fs::perms::none)
+                            item.version += "/executable";
+                    }
+                }
+                item.version = fingerprint(item.version);
+            }
+            catch (const std::exception&)
+            {
+                if (stop) throw;
+                // Keep the row visible, but never mark unreadable content as reviewed.
+                item.version.clear();
+                continue;
+            }
             std::string saved;
             if (std::ifstream(progressFile(*this, file)) >> saved)
             {
@@ -514,7 +555,12 @@ static std::optional<std::string> revisionBytes(const Session& session, const fs
     }
     const auto spec = pathFromUtf8((staged ? "" : session.ref) + ":./" + utf8(file));
     auto size = git.run({"cat-file", "-s", spec});
-    if (size.code) return {};
+    if (size.code)
+    {
+        if (staged && !git({"ls-files", "--unmerged", "--", file}).empty())
+            throw std::runtime_error("Resolve the merge conflict before comparing the staged file.");
+        return {};
+    }
     const auto n = number(size.output);
     if (n < 0 || static_cast<size_t>(n) > limit) throw std::length_error("Git blob too large.");
     return git({"cat-file", "blob", spec});

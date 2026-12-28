@@ -32,7 +32,7 @@ try {
     $xml = [IO.File]::ReadAllText((Resolve-Path 'src\Setup\WindowsSetupTheme.xml')).Replace('DOWNLOAD_MB', [string]$mb)
     [IO.File]::WriteAllText($theme, $xml)
     $version = $ReleaseTag.Substring(1)
-    $url = "https://github.com/mandala-dev/RevPad/releases/download/$ReleaseTag/$toolsName"
+    $url = "https://github.com/blunderitis/RevPad/releases/download/$ReleaseTag/$toolsName"
     $bundleObj = Join-Path $stage.FullName 'WindowsSetup.wixobj'
     Invoke-Wix candle @('-nologo','-ext','WixBalExtension',"-dVersion=$version.0", "-dEditorMsi=$($editor.FullName)",
         "-dToolsMsi=$toolsMsi","-dToolsUrl=$url","-dTheme=$theme",'-out',$bundleObj,'src\Setup\WindowsSetup.wxs')

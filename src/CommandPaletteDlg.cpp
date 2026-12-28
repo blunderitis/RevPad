@@ -292,7 +292,7 @@ LRESULT CCommandPaletteDlg::DoCommand(int id, int code)
         case IDOK:
         {
             auto i = ListView_GetSelectionMark(m_hResults);
-            if (i >= 0)
+            if (i >= 0 && static_cast<size_t>(i) < m_results.size())
             {
                 const auto& data    = m_results[i];
                 auto*       cmd     = CCommandHandler::Instance().GetCommand(data.cmdId);
@@ -600,6 +600,7 @@ LRESULT CALLBACK CCommandPaletteDlg::EditSubClassProc(HWND hWnd, UINT uMsg, WPAR
             if (wParam == VK_DOWN)
             {
                 auto i = ListView_GetSelectionMark(pThis->m_hResults);
+                if (i + 1 >= ListView_GetItemCount(pThis->m_hResults)) return 0;
                 ListView_SetItemState(pThis->m_hResults, i, 0, LVIS_SELECTED);
                 ListView_SetSelectionMark(pThis->m_hResults, i + 1);
                 ListView_SetItemState(pThis->m_hResults, i + 1, LVIS_SELECTED, LVIS_SELECTED);

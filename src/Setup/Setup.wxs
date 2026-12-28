@@ -25,11 +25,11 @@
       Language="1033"
       Codepage="1252"
       Version="$(var.MajorVersion).$(var.MinorVersion).$(var.BuildVersion)"
-      Manufacturer="mandala-dev">
+      Manufacturer="blunderitis">
 
         <Package Id="*" Keywords="Installer"
               Description="RevPad Text Editor"
-              Comments="https://github.com/mandala-dev/RevPad" Manufacturer="mandala-dev"
+              Comments="https://github.com/blunderitis/RevPad" Manufacturer="blunderitis"
               InstallerVersion="200" Languages="1033" Compressed="yes" SummaryCodepage="1252" Platform="$(env.WixPlatform)" />
 
         <Upgrade Id="EB934762-A810-46BA-9F5C-FBB07012745C" >
@@ -129,7 +129,7 @@
                 <Shortcut Id="startMenuRevPad" Directory="ProgramMenuDir" Name="RevPad" Target="[INSTALLDIR]RevPad.exe" Description="A Text Editor with a ribbon UI" />
                 <RemoveFolder Id="ProgramMenuDir" On="uninstall" />
                 <RegistryValue Root="HKCU" Key="Software\RevPad" Name="installed" Type="integer" Value="1" KeyPath="yes" />
-                <IniFile Id="WebsiteUrl" Action="addLine" Name="Website.url" Directory="INSTALLDIR" Section="InternetShortcut" Key="URL" Value="https://github.com/mandala-dev/RevPad" />
+                <IniFile Id="WebsiteUrl" Action="addLine" Name="Website.url" Directory="INSTALLDIR" Section="InternetShortcut" Key="URL" Value="https://github.com/blunderitis/RevPad" />
                 <Shortcut Id="WebsiteUrlShortCut" Directory="ProgramMenuDir" Name="Website" Target="[INSTALLDIR]Website.url" Description="Visit RevPad's Website" />
             </Component>
         </DirectoryRef>

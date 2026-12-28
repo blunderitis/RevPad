@@ -1,3 +1,4 @@
+#include <thread>
 #include "SchemeSource.h"
 #include <algorithm>
 #include <fstream>
@@ -24,7 +25,7 @@ Source::Source(std::string_view input) : text(input)
         problem("Scheme navigation supports files up to 8 MiB");
         return;
     }
-    if (text.starts_with("\xef\xbb\xbf")) at = 3;
+    if (text.starts_with("\xef\xbb\xbf")) at = lineStart = 3;
     if (text.substr(at).starts_with("#!/"))
         while (at < text.size() && text[at] != '\n') advance();
     while (at < text.size())
@@ -38,7 +39,11 @@ Source::Source(std::string_view input) : text(input)
 void Source::advance()
 {
     const char c = text[at++];
-    if (c == '\n' || (c == '\r' && (at == text.size() || text[at] != '\n'))) ++line;
+    if (c == '\n' || (c == '\r' && (at == text.size() || text[at] != '\n')))
+    {
+        ++line;
+        lineStart = at;
+    }
 }
 
 void Source::problem(std::string message)
@@ -81,6 +86,7 @@ void Source::datum(int parent, int depth, bool literal)
     }
     const size_t start = at;
     const int first = line;
+    const int column = static_cast<int>(start - lineStart) + 1;
     while (at < text.size())
     {
         if (text.substr(at).starts_with("#;"))
@@ -125,7 +131,7 @@ void Source::datum(int parent, int depth, bool literal)
     const char c = text[at];
     const int id = static_cast<int>(nodes.size());
     const bool list = c == '(' || c == '[';
-    nodes.push_back({{start, at, first, line}, parent, id + 1, list, false, literal, tokenStart});
+    nodes.push_back({{start, at, first, line, column}, parent, id + 1, list, false, literal, tokenStart});
     bool closed = false;
     if (list)
     {
@@ -246,6 +252,40 @@ void Source::index()
             signature += " (lambda " + format(rhs + 2) + ")";
         signature += ')';
         declarations.push_back({std::move(name), std::move(signature), node.span, false});
+        if (keyword == "define-record-type") indexRecordProcedures(arg, node.next);
+    }
+}
+
+void Source::indexRecordProcedures(int type, int end)
+{
+    // (define-record-type type (constructor field ...) predicate
+    //   (field accessor [mutator]) ...)
+    // Field tags are not procedure bindings, even when an accessor has the same name.
+    auto identifier = [&](int i) { return !nodes[i].literal && !token(i).empty(); };
+    const int ctor = nodes[type].next;
+    if (!identifier(type) || ctor >= end || !nodes[ctor].list || nodes[ctor].literal ||
+        ctor + 1 >= nodes[ctor].next || !identifier(ctor + 1)) return;
+    const int predicate = nodes[ctor].next;
+    if (predicate >= end || !identifier(predicate)) return;
+
+    // Use the ordinary procedure signature format for hints and signature comparisons.
+    const auto record = format(type);
+    auto bind = [&](int id, bool mutator = false) {
+        std::string name(token(id));
+        auto signature = "(define (" + name + " " + record + (mutator ? " value))" : "))");
+        declarations.push_back({std::move(name), std::move(signature), nodes[id].span, false});
+    };
+    declarations.push_back({std::string(token(ctor + 1)), "(define " + format(ctor) + ")",
+                            nodes[ctor + 1].span, false});
+    bind(predicate);
+    for (int field = nodes[predicate].next; field < end; field = nodes[field].next)
+    {
+        const auto& spec = nodes[field];
+        const int count = spec.next - field - 1;
+        if (!spec.list || spec.literal || (count != 2 && count != 3) ||
+            !identifier(field + 1) || !identifier(field + 2)) continue;
+        bind(field + 2);
+        if (count == 3 && identifier(field + 3)) bind(field + 3, true);
     }
 }
 
@@ -323,7 +363,7 @@ bool Source::isCall(int i) const
     auto grand = nodes[n.parent].parent;
     if (grand < 0) return true;
     const auto form = token(grand + 1);
-    if (form == "import" || form == "export") return false;
+    if (form == "import" || form == "export" || form == "define-record-type") return false;
     if (n.parent == grand + 2 &&
         (form == "define" || form == "define-library" || form == "define-values" || form == "lambda")) return false;
     const auto owner = nodes[grand].parent;
@@ -420,7 +460,7 @@ std::string Source::hint(size_t position, const Names* project) const
 }
 
 template<class Visitor>
-static void visitProject(const fs::path& root, const fs::path& current, std::string_view name, Visitor collect)
+static void visitProject(const fs::path& root, const fs::path& current, std::string_view name, Visitor collect, const std::atomic_bool* stop = nullptr)
 {
     if (root.empty() || root == root.root_path()) return;
     std::error_code ec;
@@ -428,6 +468,7 @@ static void visitProject(const fs::path& root, const fs::path& current, std::str
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end && ++files <= 20000; it.increment(ec))
     {
+        if (stop && *stop) break;
         const auto& file = it->path();
         auto leaf = file.filename();
         if (leaf == ".git" || leaf == "build" || leaf == "target" || leaf == "node_modules" ||
@@ -473,12 +514,32 @@ Callers findCallers(const fs::path& root, const std::set<std::string>& names, co
     return result;
 }
 
-const Names& CompletionIndex::get(const fs::path& workspace)
+// Tabs can stay open after switching workspaces. In that case use the same
+// lookup directory as a standalone script, without changing its console session.
+static fs::path lookupRoot(const fs::path& workspace, const fs::path& current)
+{
+    if (!current.is_absolute()) return workspace;
+    if (workspace.empty()) return current.parent_path();
+#ifdef _WIN32
+    for (auto parent = current.parent_path(); !parent.empty(); parent = parent.parent_path())
+    {
+        std::error_code ec;
+        if (fs::equivalent(parent, workspace, ec)) return workspace;
+        if (parent == parent.root_path()) break;
+    }
+#endif
+    const auto relative = current.lexically_relative(workspace);
+    return relative.empty() || *relative.begin() == ".." ? current.parent_path() : workspace;
+}
+
+const Names& CompletionIndex::get(const fs::path& workspace, const fs::path& current)
 {
     using namespace std::chrono;
-    if (root != workspace)
+    const auto folder = lookupRoot(workspace, current);
+    if (root != folder)
     {
-        root = workspace;
+        if (cancelled) *cancelled = true;
+        root = folder;
         names.clear();
         refreshed = {};
     }
@@ -498,7 +559,10 @@ const Names& CompletionIndex::get(const fs::path& workspace)
         scanning = root;
         try
         {
-            pending = std::async(std::launch::async, [folder = root] {
+            cancelled = std::make_shared<std::atomic_bool>(false);
+            // Own every input in the worker. A future from a packaged_task
+            // can be dropped on shutdown even while a filesystem read blocks.
+            std::packaged_task<Names()> scan([folder = root, stop = cancelled] {
                 Names result;
                 visitProject(folder, {}, {}, [&](const fs::path&, const Source& source) {
                     for (const auto& decl : source.declarations)
@@ -509,9 +573,12 @@ const Names& CompletionIndex::get(const fs::path& workspace)
                         if (result.size() >= 8192) return false;
                     }
                     return true;
-                });
+                }, stop.get());
                 return result;
             });
+            auto future = scan.get_future();
+            std::thread(std::move(scan)).detach();
+            pending = std::move(future);
         }
         catch (const std::system_error&) {} // Use local completions if no worker is available.
     }
@@ -529,16 +596,16 @@ std::vector<Match> search(const fs::path& root, const fs::path& current, const S
             {
                 if (decl.exported && (query != Query::Definitions || decl.alias.empty() || decl.alias != name)) continue;
                 if (query == Query::Symbols || decl.name == name || decl.alias == name)
-                    result.push_back({file, decl.range.line, decl.signature});
+                    result.push_back({file, decl.range.line, decl.range.column, decl.signature});
             }
         }
         else
             for (auto span : doc.references(name, query == Query::Callers))
-                result.push_back({file, span.line, std::string(name)});
+                result.push_back({file, span.line, span.column, std::string(name)});
     };
     collect(current, buffer);
     if (query != Query::Symbols)
-        visitProject(root, current, name, [&](const fs::path& file, const Source& source) {
+        visitProject(lookupRoot(root, current), current, name, [&](const fs::path& file, const Source& source) {
             collect(file, source);
             return result.size() < 2000;
         });

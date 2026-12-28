@@ -14,11 +14,11 @@ function Execute()
     }
     BowPad.SetClipboardData(t, "");
     var retry = 1000;
-    while ((t = BowPad.GetClipboardText()).length == 0 && --retry > 0) {
+    while (BowPad.GetClipboardText().length == 0 && --retry > 0) {
         /*BowPad.sleep(10);*/
         BowPad.SetClipboardData(t, "");
     }
-    if (t.length == 0 && BowPad.GetClipboardText().length == 0) {
+    if (BowPad.GetClipboardText().length == 0) {
         BowPad.alert("Copy failed");
         return false;
     }

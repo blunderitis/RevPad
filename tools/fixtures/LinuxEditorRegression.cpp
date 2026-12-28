@@ -3131,6 +3131,45 @@ void checkScheme(const fs::path& home, const fs::path& evaluator)
     check(hits.size() == 1 && hits.front().file == library && hits.front().line == 8, "Cross-file definition lookup failed");
     check(search(root, file, script, "scale", Query::Callers).size() == 1, "Definition counted as a caller");
 
+    const auto records = root / "lib/bracken/combat.sld", caller = root / "check.scm";
+    fs::create_directories(records.parent_path());
+    constexpr int padding = 42; // Put the accessor on line 50, below the visible part of a short window.
+    std::ofstream(records) << std::string(padding, '\n') << R"SCM((define-library (bracken combat)
+  (export guards bombs-left)
+  (begin
+    (define-record-type <combat>
+      (battle bombs guards)
+      battle?
+      (bombs bombs-left)
+      (guards guards set-guards!))))
+)SCM" << std::string(padding, '\n');
+    const std::string use = "(import (bracken combat))\n(length (guards state))\n";
+    std::ofstream(caller) << use;
+    Source calls(use);
+    auto definition = [&](std::string_view name, int line, int column) {
+        const auto matches = search(root, caller, calls, name, Query::Definitions);
+        check(matches.size() == 1 && matches.front().file == records &&
+              matches.front().line == padding + line && matches.front().column == column,
+              "Scheme record procedure did not point to its binding");
+    };
+    definition("battle", 5, 8);
+    definition("battle?", 6, 7);
+    definition("bombs-left", 7, 14);
+    definition("guards", 8, 15);
+    definition("set-guards!", 8, 22);
+    check(search(root, caller, calls, "bombs", Query::Definitions).empty(), "Field tag became a procedure");
+    check(search(root, caller, calls, "guards", Query::Callers).size() == 1 &&
+          search(root, caller, calls, "battle", Query::Callers).empty(), "Record declaration counted as a call");
+    check(Source("'(define-record-type t (make) ok? (a read-a))").declarations.empty(), "Indexed a quoted record");
+    check(Source("(define-record-type t (make)").declarations.size() == 1, "Incomplete record produced a binding");
+    const auto other = home / "other";
+    fs::create_directory(other);
+    std::ofstream(other / "unrelated.scm") << "(define (guards x) x)";
+    auto external = search(other, caller, calls, "guards", Query::Definitions);
+    check(external.size() == 1 && external.front().file == records, "Lookup used an unrelated workspace");
+    waitFor([&] { return index.get(other, caller).contains("guards"); }, "No completion for a record accessor");
+    check(Source("(guards ").hint(8, &index.get(other, caller)) == "(define (guards <combat>))", "Wrong record hint");
+
     auto* app = createRevPadApplication();
     g_application_set_flags(G_APPLICATION(app), static_cast<GApplicationFlags>(G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN));
     check(g_application_register(G_APPLICATION(app), nullptr, nullptr), "Could not register Scheme fixture");
@@ -3223,6 +3262,21 @@ void checkScheme(const fs::path& home, const fs::path& evaluator)
             return printed;
         }, "Scheme program did not print in the console");
     }
+    gtk_window_resize(frame, 960, 600);
+    open(app, caller);
+    editor(book).GotoPos(use.find("guards") + 2);
+    action("definition");
+    auto* page = gtk_notebook_get_nth_page(book, gtk_notebook_get_current_page(book));
+    auto* targetWidget = childOfType(page, SCINTILLA_TYPE_OBJECT);
+    waitFor([&] {
+        if (gtk_widget_get_allocated_height(targetWidget) <= 1) return false;
+        auto target = editor(book);
+        const auto line = padding + 7;
+        const auto visible = target.VisibleFromDocLine(line);
+        return Scheme::buffer(target).find("define-record-type") != std::string::npos &&
+               target.CurrentPos() == target.PositionFromLine(line) + 14 &&
+               visible >= target.FirstVisibleLine() && visible < target.FirstVisibleLine() + target.LinesOnScreen();
+    }, "F12 did not bring the record accessor in the imported library into view");
     gtk_widget_destroy(GTK_WIDGET(frame));
     g_object_unref(app);
 }

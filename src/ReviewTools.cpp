@@ -263,14 +263,20 @@ void CMainWindow::ReviewCommand(UINT id)
             found->second.hidden = m_review.hideReviewed && change.reviewed;
             if (change.reviewed)
             {
+                std::vector<std::wstring> candidates;
                 auto it = found;
                 while (true)
                 {
                     if (++it == m_gitMarks.end()) it = m_gitMarks.begin();
                     if (it == found) break;
-                    if (it->second.folder || it->second.review.reviewed || !m_review.contains(it->first)) continue;
-                    if (m_fileTree.PreviewImage(it->first) ||
-                        OpenFile(it->first, OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) >= 0) break;
+                    if (!it->second.folder && !it->second.review.reviewed && m_review.contains(it->first))
+                        candidates.push_back(it->first);
+                }
+                for (const auto& candidate : candidates)
+                {
+                    if (!m_review.contains(candidate) || !m_gitMarks.contains(candidate)) continue;
+                    if (m_fileTree.PreviewImage(candidate) ||
+                        OpenFile(candidate, OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) >= 0) break;
                 }
             }
         }
@@ -386,10 +392,9 @@ INT_PTR CALLBACK SchemePanelProc(HWND dialog, UINT message, WPARAM wParam, LPARA
 
 const Scheme::Names& CMainWindow::SchemeNames()
 {
-    std::filesystem::path folder = GetFileTreePath();
-    if (folder.empty() && IsSchemeDocument())
-        folder = std::filesystem::path(m_docManager.GetDocumentFromID(m_tabBar.GetCurrentTabId()).m_path).parent_path();
-    return m_schemeIndex.get(folder);
+    std::filesystem::path file;
+    if (IsSchemeDocument()) file = m_docManager.GetDocumentFromID(m_tabBar.GetCurrentTabId()).m_path;
+    return m_schemeIndex.get(GetFileTreePath(), file);
 }
 
 bool CMainWindow::IsSchemeDocument()
@@ -521,7 +526,8 @@ void CMainWindow::SchemeCommand(UINT id)
             for (const auto& match : matches)
                 dialog.choices.push_back(Wide(match.label) + L"    " + match.file.wstring() + L":" + std::to_wstring(match.line));
             if ((matches.size() > 1 || query != Query::Definitions) && !dialog.show(*this)) return;
-            JumpScheme(matches[dialog.selected].file, matches[dialog.selected].line, 1);
+            const auto& match = matches[dialog.selected];
+            JumpScheme(match.file, match.line, match.column);
             return;
         }
         if (!m_scheme)
@@ -597,7 +603,7 @@ void CMainWindow::SchemeCommand(UINT id)
         if (!m_scheme->available() || job.action == Operation::Install)
         {
             auto message = L"Download Plague Scheme (" + Wide(Runtime::downloadSize()) +
-                           L") from mandala-dev/plague-scheme on GitHub?\n\nYes installs the tools for this user. "
+                           L") from blunderitis/plague-scheme on GitHub?\n\nYes installs the tools for this user. "
                            L"No lets you select an existing pscm-eval.exe. Run only trusted Scheme code.";
             auto choice = id == cmdSchemeInterpreter || Runtime::package().empty() ? IDNO :
                           MessageBoxW(*this, message.c_str(), L"Install Plague Scheme", MB_YESNOCANCEL | MB_ICONQUESTION);

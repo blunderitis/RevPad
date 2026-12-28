@@ -2,6 +2,38 @@
 #include <glib/gstdio.h>
 #include <algorithm>
 #include <cerrno>
+#include <sys/file.h>
+#include <unistd.h>
+
+// Atomic replacement changes the draft inode. Lock a stable sidecar instead.
+struct DraftLease
+{
+    std::string path;
+    int fd = -1;
+    ~DraftLease()
+    {
+        if (fd < 0) return;
+        if (!g_file_test(path.c_str(), G_FILE_TEST_EXISTS))
+            g_unlink((path + ".lock").c_str());
+        close(fd);
+    }
+};
+
+static std::shared_ptr<DraftLease> claimDraft(const std::string& path)
+{
+    auto lease = std::make_shared<DraftLease>();
+    lease->path = path;
+    int fd = g_open((path + ".lock").c_str(), O_RDWR | O_CLOEXEC | O_CREAT, 0600);
+    if (fd < 0) return {};
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0)
+    {
+        close(fd);
+        return {};
+    }
+    lease->fd = fd;
+    return lease;
+}
+
 
 namespace
 {
@@ -27,6 +59,12 @@ bool writeDraft(Draft& draft, GError** error)
         draft.path = folder + "/" + id + ".draft";
         g_free(id);
     }
+    if (!draft.lease) draft.lease = claimDraft(draft.path);
+    if (!draft.lease || draft.lease->path != draft.path)
+    {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_BUSY, "Cannot claim this recovery file.");
+        return false;
+    }
     auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, draft.text.data(), draft.text.size(), 1);
     auto* record = g_variant_ref_sink(g_variant_new("(sssix@ay)", draft.uri.c_str(), draft.etag.c_str(),
         draft.name.c_str(), static_cast<int>(draft.encoding), draft.caret, bytes));
@@ -46,7 +84,7 @@ bool removeDraft(const std::string& path, GError** error)
     return false;
 }
 
-std::vector<Draft> readDrafts()
+std::vector<Draft> readDrafts(bool claim)
 {
     auto folder = draftDirectory();
     auto* directory = g_dir_open(folder.c_str(), 0, nullptr);
@@ -58,6 +96,8 @@ std::vector<Draft> readDrafts()
         if (!g_str_has_suffix(entry, ".draft"))
             continue;
         auto path = folder + "/" + entry;
+        auto lease = claim ? claimDraft(path) : nullptr;
+        if (claim && !lease) continue;
         gchar* data = nullptr;
         gsize size = 0;
         if (!g_file_get_contents(path.c_str(), &data, &size, nullptr))
@@ -75,7 +115,7 @@ std::vector<Draft> readDrafts()
             auto* text = static_cast<const char*>(g_variant_get_fixed_array(bytes, &length, 1));
             if (knownEncoding(static_cast<Encoding>(encoding)))
                 drafts.push_back({path, uri, etag, name, std::string(text ? text : "", length),
-                    static_cast<Encoding>(encoding), caret});
+                    static_cast<Encoding>(encoding), caret, std::move(lease)});
             g_variant_unref(bytes);
         }
         g_variant_unref(record);

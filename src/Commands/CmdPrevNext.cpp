@@ -65,6 +65,8 @@ void AddNewPosition(DocID id, sptr_t line, sptr_t col)
     PositionData data(id, line, col);
     if (g_positions.empty() || (g_positions.back() != data))
         g_positions.push_back(data);
+    if (g_positions.size() > MAX_PREV_NEXT_POSITIONS)
+        g_positions.pop_front();
 }
 
 bool ResizePositionSpace()
@@ -101,6 +103,7 @@ void CCmdPrevNext::ScintillaNotify(SCNotification* pScn)
             {
                 ResizePositionSpace();
                 g_currentDocId = GetDocIdOfCurrentTab();
+                SetCurrentLine(line);
                 if (g_currentDocId.IsValid())
                 {
                     auto col = Scintilla().Column(Scintilla().CurrentPos());
@@ -134,9 +137,6 @@ void CCmdPrevNext::ScintillaNotify(SCNotification* pScn)
                         mark();
                 }
             }
-            // don't store too many positions, drop the oldest ones
-            if (g_positions.size() > MAX_PREV_NEXT_POSITIONS)
-                g_positions.pop_front();
         }
         break;
     }

@@ -8,7 +8,7 @@
 #include <set>
 #include <cmath>
 #include <limits>
-#include "../../ext/tinyexpr/tinyexpr.h"
+#include "../BoundedExpression.h"
 
 namespace
 {
@@ -249,10 +249,10 @@ void Completion::suggestCalculation()
         return;
     auto end = editor.CurrentPos();
     auto start = editor.PositionFromLine(editor.LineFromPosition(end));
-    if (end - start < 2) return;
+    if (end - start < 2 || end - start - 1 > static_cast<Scintilla::Position>(maxPreviewExpression)) return;
     auto expression = editor.StringOfRange({start, end - 1});
     int error = 0;
-    double value = te_interp(expression.c_str(), &error);
+    double value = previewExpression(expression, &error);
     if (error || !std::isfinite(value)) return;
 
     char decimal[G_ASCII_DTOSTR_BUF_SIZE + 320];

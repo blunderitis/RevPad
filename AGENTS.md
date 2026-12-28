@@ -6,9 +6,9 @@ If a running RevPad instance prevents the linker from replacing the executable, 
 
 ## macOS GitHub access for Codex
 
-On the RevPad Mac, double-click `~/Desktop/Start RevPad Codex.command` and select the session to resume. The launcher loads the saved GitHub CLI credential for `mandala-dev` into `GH_TOKEN`, verifies the account, and runs `codex resume --no-daemon --yolo` in the RevPad checkout. This uses one terminal. The `--yolo` flag disables Codex approval prompts and sandboxing for that session.
+On the RevPad Mac, double-click `~/Desktop/Start RevPad Codex.command` and select the session to resume. The launcher loads the saved GitHub CLI credential for `blunderitis` into `GH_TOKEN`, verifies the account, and runs `codex resume --no-daemon --yolo` in the RevPad checkout. This uses one terminal. The `--yolo` flag disables Codex approval prompts and sandboxing for that session.
 
-To check access from the resumed session, run `gh api user --jq .login` and `gh api repos/mandala-dev/RevPad --jq .permissions`. The verified session returned `mandala-dev` with both `push` and `admin` set to `true`.
+To check access from the resumed session, run `gh api user --jq .login` and `gh api repos/blunderitis/RevPad --jq .permissions`. Check that the login is `blunderitis` and both `push` and `admin` are `true`.
 
 ## Git preparation
 
@@ -22,19 +22,19 @@ Use the same version for the tag, application, installers, update manifest, webs
 
 Record user-facing changes in the Unreleased section of CHANGELOG.md. When preparing a release, rename that section to the exact tag (for example, `## v1.2`), add a fresh Unreleased section above it, and keep earlier entries. On the GitHub release page, wrap the tagged changeset in a Markdown-compatible `<details>` block with `<summary>Changeset</summary>`. Omit the `open` attribute so the changeset starts collapsed. Leave blank lines around the Markdown inside the block and keep draft coordination information outside it. For releases bundling Cppcheck, credit the Cppcheck team in that section and link the exact upstream source revision and the RevPad build script at the release tag.
 
-For each RevPad release, publish and verify the replacement and its assets on mandala-dev/RevPad before removing older published RevPad releases. Preserve Git tags. When preparing Git with a release, include this workflow in update-git.bat.
+For each RevPad release, publish and verify the replacement and its assets on blunderitis/RevPad before removing older published RevPad releases. Preserve Git tags. When preparing Git with a release, include this workflow in update-git.bat.
 
 ## Website and documentation for every release
 
-The release coordinator updates GitHub Pages for every published RevPad release. The site lives in the separate `mandala-dev/mandala-dev.github.io` repository, normally checked out at `../mandala-dev.github.io`. Use a clean checkout of its latest `main` and preserve unrelated local changes.
+The release coordinator updates GitHub Pages for every published RevPad release. The site lives in the separate `blunderitis/blunderitis.github.io` repository, normally checked out at `../blunderitis.github.io`. If the local folder has a different name, identify it by its Git remote. Use a clean checkout of its latest `main` and preserve unrelated local changes.
 
 1. Once the release is public and the assets are verified, update `revpad/index.html` and the guide under `revpad/docs/` to match the released tag. Use the actual asset names and download URLs from GitHub for Windows, Linux, and macOS. Check the version labels, installation instructions, platform notes, features, keyboard shortcuts, screenshots, and examples against that tag. Move shipped features out of the unreleased section. Update `sitemap.xml` when pages change.
-2. Check the rendered pages, navigation, and links. Commit just the website updates and push them to the Pages repository’s `main`. Wait for deployment, then check https://mandala-dev.github.io/revpad/ and https://mandala-dev.github.io/revpad/docs/ and verify their download links against the published assets before removing older releases. Keep the public site on the last published version while the replacement is a draft.
+2. Check the rendered pages, navigation, and links. Commit just the website updates and push them to the Pages repository’s `main`. Wait for deployment, then check https://blunderitis.github.io/revpad/ and https://blunderitis.github.io/revpad/docs/ and verify their download links against the published assets before removing older releases. Keep the public site on the last published version while the replacement is a draft.
 3. On retry, verify the live site first and finish any missing updates without recreating the release. Report the website deployment and the public release URL together.
 
 ## Coordinated Windows, Linux, and macOS releases
 
-The following phrases are release commands. Linux or Windows can coordinate the bump and publication. GitHub Actions packages Windows from the release tag. Linux and Mac can run their parts in parallel once the shared draft exists. Use GitHub state on `mandala-dev/RevPad` for the handoff so each session can work from its short command alone.
+The following phrases are release commands. Linux or Windows can coordinate the bump and publication. GitHub Actions packages Windows from the release tag. Linux and Mac can run their parts in parallel once the shared draft exists. Use GitHub state on `blunderitis/RevPad` for the handoff so each session can work from its short command alone.
 
 ### Linux or Windows — `start a release bump coordination`
 
@@ -48,7 +48,7 @@ The following phrases are release commands. Linux or Windows can coordinate the 
 1. If the user literally says `do the Linux/Mac part of a started release bump`, use the current machine's platform. Find the draft with the `Release coordination` section, fetch its tag, and verify that the tag resolves to the recorded commit. If there is no such draft or more than one candidate, report that rather than guessing a tag. Build in a clean checkout of that commit, preserving any local development work.
 2. **Linux:** Build the Release editor and run the Linux regression tests. Package with `tools/BuildLinuxBundle.sh`, extract the archive, check the app version, and exercise the packaged review engine with its bundled Cppcheck. Upload the agreed versioned Linux archive.
 3. **Mac:** Build and test the Apple Silicon app on the Mac. Verify the bundled runtime and app version. Use release signing and notarization credentials when available and report the verification results. Package the verified app in the agreed format (currently a ZIP containing `RevPad.app`). If only ad hoc signing is available, upload the verified app as a preview and state in the release notes that it is ad hoc signed and has no Apple notarization.
-4. Upload only this platform's expected files to the existing draft, for example with `gh release upload "$tag" "$asset" -R mandala-dev/RevPad`. Reuse a verified identical asset on retry. Record the platform result where the coordinator can retrieve it: use a CI run for the tagged SHA, or post a comment on the tagged commit for a local build. Include filenames, SHA-256 digests, test results, and Mac signing status where applicable. Windows follows the same reporting convention. Leave publication to the finalize command.
+4. Upload only this platform's expected files to the existing draft, for example with `gh release upload "$tag" "$asset" -R blunderitis/RevPad`. Reuse a verified identical asset on retry. Record the platform result where the coordinator can retrieve it: use a CI run for the tagged SHA, or post a comment on the tagged commit for a local build. Include filenames, SHA-256 digests, test results, and Mac signing status where applicable. Windows follows the same reporting convention. Leave publication to the finalize command.
 
 ### Linux or Windows — `finalize the started release bump`
 

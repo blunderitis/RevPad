@@ -70,6 +70,12 @@ inline bool revert(Scintilla::ScintillaCall& editor, const GitOverlay& overlay, 
         if (c != '\n' || mode != Scintilla::EndOfLine::Cr) text += c;
     }
     const auto start = hunk->start;
+    // Bare CR and LF on opposite sides of a splice represent separate
+    // terminators. Preserve both lines when the editor would join them.
+    const bool leftCR = start > 0 && current[start - 1] == '\r';
+    const bool rightLF = static_cast<size_t>(hunk->end) < current.size() && current[hunk->end] == '\n';
+    if (leftCR && (text.empty() ? rightLF : text.front() == '\n')) text.insert(text.begin(), '\n');
+    if (!text.empty() && text.back() == '\r' && rightLF) text.push_back('\n');
     editor.BeginUndoAction();
     editor.SetTargetRange(start, hunk->end);
     editor.ReplaceTarget(text);

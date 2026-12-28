@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 
 #include <gtk/gtk.h>
 #include "../RecentItems.h"
@@ -65,7 +66,9 @@ public:
 private:
     Preferences();
     ~Preferences();
-    void flush() const;
+    void flush();
+    guint retryFlush = 0;
     GKeyFile* config;
+    std::map<std::pair<std::string, std::string>, std::string> baseline;
     std::string path;
 };

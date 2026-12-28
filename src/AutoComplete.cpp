@@ -31,7 +31,7 @@
 #include "Theme.h"
 #include "UnicodeUtils.h"
 #include "SciTextReader.h"
-#include "../ext/tinyexpr/tinyexpr.h"
+#include "BoundedExpression.h"
 
 #include <chrono>
 #include <algorithm>
@@ -62,6 +62,9 @@ static std::unique_ptr<UINT[]> Icon2Image(HICON hIcon)
     ICONINFO iconInfo;
     if (!GetIconInfo(hIcon, &iconInfo))
         return nullptr;
+    OnOutOfScope(
+        if (iconInfo.hbmMask) DeleteObject(iconInfo.hbmMask);
+        if (iconInfo.hbmColor) DeleteObject(iconInfo.hbmColor););
 
     BITMAP bm;
     if (!GetObject(iconInfo.hbmColor, sizeof(BITMAP), &bm))
@@ -85,11 +88,10 @@ static std::unique_ptr<UINT[]> Icon2Image(HICON hIcon)
     LPBYTE alphaPixels                 = pixelsIconRGB + size;
     HDC    hDC                         = CreateCompatibleDC(nullptr);
     OnOutOfScope(DeleteDC(hDC));
-    HBITMAP hBmpOld = static_cast<HBITMAP>(SelectObject(hDC, static_cast<HGDIOBJ>(iconInfo.hbmColor)));
+    if (!hDC) return nullptr;
     if (!GetDIBits(hDC, iconInfo.hbmColor, 0, height, static_cast<LPVOID>(pixelsIconRGB), &infoHeader, DIB_RGB_COLORS))
         return nullptr;
 
-    SelectObject(hDC, hBmpOld);
     if (!GetDIBits(hDC, iconInfo.hbmMask, 0, height, static_cast<LPVOID>(alphaPixels), &infoHeader, DIB_RGB_COLORS))
         return nullptr;
 
@@ -130,7 +132,9 @@ static bool getRawPath(const std::wstring& input, std::wstring& rawPathOut)
         return false;
     else if (lastOccurrence == 0)
         return false;
-    else if (!std::isalpha(input[lastOccurrence - 1]))
+    else if (lastOccurrence + 1 == input.size() || (input[lastOccurrence + 1] != L'\\' && input[lastOccurrence + 1] != L'/'))
+        return false;
+    else if (!iswalpha(input[lastOccurrence - 1]))
         return false;
     else if (lastOccurrence >= 2 && !isAllowedBeforeDriveLetter(input[lastOccurrence - 2]))
         return false;
@@ -407,10 +411,6 @@ void CAutoComplete::HandleScintillaEvents(const SCNotification* scn)
                             m_editor->Scintilla().EndUndoAction();
                             MarkSnippetPositions(false);
                         }
-                        else if (!PathFileExists(CUnicodeUtils::StdGetUnicode(sText).c_str()))
-                        {
-                            m_editor->Scintilla().AutoCCancel();
-                        }
                     }
                 }
             }
@@ -535,7 +535,8 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
     auto currentLine = CUnicodeUtils::StdGetUnicode(m_editor->GetCurrentLine());
     CStringUtils::rtrim(currentLine, L"\r\n");
     std::wstring pathToMatch, rawPath;
-    if (getPathsForPathCompletion(currentLine, rawPath, pathToMatch))
+    if (CIniSettings::Instance().GetInt64(L"View", L"autocomplete", 1) &&
+        getPathsForPathCompletion(currentLine, rawPath, pathToMatch))
     {
         if (m_editor->Scintilla().AutoCActive())
             return;
@@ -589,7 +590,7 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
         if (!curLine.empty())
         {
             int  err       = 0;
-            auto exprValue = te_interp(curLine.c_str(), &err);
+            auto exprValue = previewExpression(curLine, &err);
             if (err == 0)
             {
                 long long ulongVal       = static_cast<long long>(exprValue);
@@ -626,17 +627,20 @@ void CAutoComplete::HandleAutoComplete(const SCNotification* scn)
                 {
                     if (m_editor->Scintilla().CharAt(pos2) == '<')
                     {
-                        auto docLen = m_editor->Scintilla().Length();
+                        constexpr Scintilla::Position tagSearchLimit = 256 * 1024;
+                        const auto lower = (std::max)(Scintilla::Position{0}, pos2 - tagSearchLimit);
                         do
                         {
                             auto savedPos2 = pos2;
-                            pos2           = m_editor->FindText("<", pos2 - 2, 0);
-                            if (pos2)
+                            if (pos2 - 2 <= lower) return;
+                            pos2 = m_editor->FindText("<", pos2 - 2, lower);
+                            if (pos2 < lower || pos2 >= savedPos2) return;
+                            if (pos2 >= 0)
                             {
                                 auto nextChar = m_editor->Scintilla().CharAt(pos2 + 1);
                                 if (nextChar == '!')
                                     continue;
-                                auto closeBracketPos = m_editor->FindText("/>", pos2, docLen);
+                                auto closeBracketPos = m_editor->FindText("/>", pos2, savedPos2);
                                 if (closeBracketPos > savedPos2 || closeBracketPos < 0)
                                 {
                                     if (nextChar == '/')

@@ -1,5 +1,6 @@
 #include "FileWatch.h"
 #include "TextFormat.h"
+#include "DocumentFile.h"
 
 FileWatch::FileWatch(std::function<bool()> onChanged) : onChanged(std::move(onChanged))
 {
@@ -44,12 +45,17 @@ void FileWatch::reset(GFile* document, const char* etag, const std::string& dige
     g_set_object(&file, document);
     if (!file || !g_file_is_native(file))
         return;
-    monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+    auto* name = g_file_get_path(file);
+    auto* resolved = name ? realpath(name, nullptr) : nullptr;
+    auto* watched = resolved ? g_file_new_for_path(resolved) : G_FILE(g_object_ref(file));
+    monitor = g_file_monitor_file(watched, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+    g_object_unref(watched);
+    free(resolved);
+    g_free(name);
     if (monitor)
         g_signal_connect(monitor, "changed", G_CALLBACK(+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent, gpointer data) {
             auto* watch = static_cast<FileWatch*>(data);
-            if (watch->timer)
-                g_source_remove(watch->timer);
+            if (watch->timer) return;
             watch->timer = g_timeout_add(200, +[](gpointer data) -> gboolean {
                 auto* watch = static_cast<FileWatch*>(data);
                 watch->timer = 0;
@@ -63,13 +69,8 @@ bool FileWatch::matchesDisk() const
 {
     if (!file || loadedDigest.empty())
         return true;
-    char* data = nullptr;
-    gsize length = 0;
-    if (!g_file_load_contents(file, nullptr, &data, &length, nullptr, nullptr))
-        return false;
-    bool same = contentDigest({data, length}) == loadedDigest;
-    g_free(data);
-    return same;
+    std::string data;
+    return readDocumentBytes(file, data, nullptr, nullptr) && contentDigest(data) == loadedDigest;
 }
 
 void FileWatch::check()
@@ -77,7 +78,7 @@ void FileWatch::check()
     GError* error = nullptr;
     auto* info = g_file_query_info(file, G_FILE_ATTRIBUTE_ETAG_VALUE, G_FILE_QUERY_INFO_NONE, nullptr, &error);
     const char* tag = info ? g_file_info_get_etag(info) : nullptr;
-    if (tag && (loadedTag != tag || !matchesDisk()))
+    if (tag && !matchesDisk())
     {
         if (!onChanged())
         {

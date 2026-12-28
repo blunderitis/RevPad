@@ -421,6 +421,8 @@ GtkWidget* ribbonGroup(const Command* first, const Command* end, GtkSizeGroup* p
         gtk_box_pack_start(GTK_BOX(box), caption, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(box), gtk_image_new_from_icon_name("pan-down-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
         gtk_container_add(GTK_CONTAINER(button), box);
+        // A regular GtkMenu detaches cleanly when its parent is destroyed mid-popup.
+        gtk_menu_button_set_use_popover(GTK_MENU_BUTTON(button), FALSE);
         gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(button), G_MENU_MODEL(menu));
         gtk_button_set_relief(GTK_BUTTON(button), GTK_RELIEF_NONE);
         auto tip = std::string("More ") + first->group + " commands";

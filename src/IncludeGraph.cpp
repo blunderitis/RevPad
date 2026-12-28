@@ -120,9 +120,10 @@ void ReadIncludes(std::istream& input, const std::atomic_bool& stop, const auto&
             continue;
         text.remove_prefix(1);
         trim();
-        if (!text.starts_with("include"))
-            continue;
-        text.remove_prefix(7);
+        if (text.starts_with("include_next")) text.remove_prefix(12);
+        else if (text.starts_with("include")) text.remove_prefix(7);
+        else if (text.starts_with("import")) text.remove_prefix(6);
+        else continue;
         trim();
         bool local = text.starts_with('"');
         if (!local && !text.starts_with('<'))

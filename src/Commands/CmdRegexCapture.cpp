@@ -17,6 +17,7 @@
 
 #include "stdafx.h"
 #include "CmdRegexCapture.h"
+#include "../RegexPattern.h"
 
 #include "RevPad.h"
 #include "ScintillaWnd.h"
@@ -257,12 +258,7 @@ void CRegexCaptureDlg::DoCapture()
         std::regex::flag_type rxFlags  = std::regex_constants::ECMAScript;
         if (IsDlgButtonChecked(*this, IDC_ICASE))
             rxFlags |= std::regex_constants::icase;
-        // replace all "\n" chars with "(?:\n|\r\n|\n\r)"
-        if ((sRegex.size() > 1) && (sRegex.find(L"\\r") == std::wstring::npos))
-        {
-            SearchReplace(sRegex, L"\\n", L"(!:\\n|\\r\\n|\\n\\r)");
-        }
-
+        sRegex = Search::windowsPattern(sRegex);
         const std::wregex rx(sRegex, rxFlags);
 
         m_captureWnd.Scintilla().ClearAll();

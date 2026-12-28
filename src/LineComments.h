@@ -13,6 +13,7 @@ inline void toggleLineComments(Scintilla::ScintillaCall& sci, const std::string&
     if (prefix.empty())
         return;
     const auto start = sci.SelectionStart();
+    const bool backwards = sci.CurrentPos() == start;
     const auto end = sci.SelectionEnd();
     const auto first = sci.LineFromPosition(start);
     auto last = sci.LineFromPosition(end);
@@ -60,6 +61,12 @@ inline void toggleLineComments(Scintilla::ScintillaCall& sci, const std::string&
                 sci.InsertText(it->end, suffix.c_str());
             sci.InsertText(it->start, opening.c_str());
         }
+    }
+    if (start != end)
+    {
+        const auto from = sci.PositionFromLine(first);
+        const auto to = last + 1 < sci.LineCount() ? sci.PositionFromLine(last + 1) : sci.Length();
+        sci.SetSel(backwards ? to : from, backwards ? from : to);
     }
     sci.EndUndoAction();
 }

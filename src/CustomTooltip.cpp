@@ -16,6 +16,7 @@
 //
 #include "StdAfx.H"
 #include "CustomTooltip.h"
+#include "OnOutOfScope.h"
 #include "GDIHelpers.h"
 #include "Theme.h"
 #include "DPIAware.h"
@@ -76,6 +77,8 @@ void CCustomToolTip::ShowTip(POINT screenPt, const std::wstring& text, COLORREF*
     m_bShowColorBox = color != nullptr;
     m_copyText      = copyText;
     auto dc         = GetDC(*this);
+    if (!dc) return;
+    OnOutOfScope(ReleaseDC(*this, dc));
     auto textBuf    = std::make_unique<wchar_t[]>(m_infoText.size() + 4);
     wcscpy_s(textBuf.get(), m_infoText.size() + 4, m_infoText.c_str());
     RECT parentRc{};
@@ -89,7 +92,10 @@ void CCustomToolTip::ShowTip(POINT screenPt, const std::wstring& text, COLORREF*
     NONCLIENTMETRICS ncm{};
     ncm.cbSize = sizeof(NONCLIENTMETRICS);
     SystemParametersInfo(SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICS), &ncm, 0U);
-    m_hFont      = CreateFontIndirect(&ncm.lfStatusFont);
+    auto font = CreateFontIndirect(&ncm.lfStatusFont);
+    if (!font) return;
+    if (m_hFont) DeleteObject(m_hFont);
+    m_hFont = font;
 
     auto oldFont = SelectObject(dc, m_hFont);
     DrawText(dc, textBuf.get(), static_cast<int>(m_infoText.size()), &rc, DT_LEFT | DT_TOP | DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS | DT_NOCLIP | DT_WORDBREAK);

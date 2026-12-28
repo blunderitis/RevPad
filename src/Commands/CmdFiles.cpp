@@ -188,7 +188,7 @@ bool CCmdSaveAll::Execute()
         const auto& doc   = GetDocumentFromID(docID);
         if (doc.m_bIsDirty || doc.m_bNeedsSaving)
         {
-            SaveDoc(docID);
+            if (!SaveDoc(docID)) return false;
         }
     }
     return true;
@@ -387,31 +387,4 @@ HRESULT CCmdSaveAuto::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, const 
         return UIInitPropertyFromBoolean(UI_PKEY_BooleanValue, autoSave != 0, pPropVarNewValue);
     }
     return E_NOTIMPL;
-}
-
-void CCmdSaveAuto::TabNotify(TBHDR* ptbHdr)
-{
-    if (ptbHdr->hdr.code == TCN_SELCHANGE)
-    {
-        Save();
-    }
-}
-
-void CCmdSaveAuto::ScintillaNotify(SCNotification* pScn)
-{
-    if (pScn->nmhdr.code == SCN_FOCUSOUT)
-    {
-        Save();
-    }
-}
-
-void CCmdSaveAuto::Save() const
-{
-    int autoSave = static_cast<int>(CIniSettings::Instance().GetInt64(L"View", L"autosave", 0));
-    if (autoSave)
-    {
-        const auto& doc = GetActiveDocument();
-        if ((doc.m_bIsDirty || doc.m_bNeedsSaving) && !doc.m_path.empty())
-            SaveCurrentTab();
-    }
 }

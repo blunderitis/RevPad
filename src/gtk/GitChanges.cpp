@@ -35,7 +35,7 @@ std::optional<std::string> baselineId(const std::string& path, GCancellable* can
     return id;
 }
 
-std::shared_ptr<const std::string> baselineFor(const std::string& path, const std::string& id, GCancellable* cancel)
+std::shared_ptr<const std::string> baselineFor(const std::string& path, const std::string& id, GCancellable* cancel, std::optional<Encoding> hint)
 {
     if (id.empty()) return std::make_shared<const std::string>();
     gchar* directory = g_path_get_dirname(path.c_str());
@@ -46,7 +46,7 @@ std::shared_ptr<const std::string> baselineFor(const std::string& path, const st
     auto* file = g_file_new_for_path(path.c_str());
     auto rules = fileRules(file);
     g_object_unref(file);
-    if (!data || !decodeFile(*data, encoding, nullptr, rules.encoding) || data->find('\0') != data->npos)
+    if (!data || !decodeFile(*data, encoding, nullptr, hint ? hint : rules.encoding) || data->find('\0') != data->npos)
         return {};
     return std::make_shared<const std::string>(NormalizeGitText(*data));
 }
@@ -56,6 +56,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
 {
     Scintilla::ScintillaCall& editor;
     std::string path;
+    std::optional<Encoding> hint;
     Review::Session session;
     std::shared_ptr<std::atomic_bool> hover;
     bool showingBlame = false;
@@ -78,6 +79,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
         std::optional<std::string> id;
         std::atomic_bool stopping{false};
         Review::Session session;
+        std::optional<Encoding> hint;
     };
 
     explicit State(Scintilla::ScintillaCall& editor) : editor(editor) {}
@@ -131,7 +133,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
                 auto [base, staged] = work.session.texts(name, work.stopping);
                 work.id = ReviewPlatform::fingerprint(base) + (staged ? ReviewPlatform::fingerprint(*staged) : "");
                 Encoding encoding;
-                if (!work.probe && decodeFile(base, encoding, nullptr) && (!staged || decodeFile(*staged, encoding, nullptr)))
+                if (!work.probe && decodeFile(base, encoding, nullptr, work.hint) && (!staged || decodeFile(*staged, encoding, nullptr, work.hint)))
                     work.result = CompareReviewText(NormalizeGitText(base), staged, work.buffer, work.stopping);
             }
             catch (const std::exception&) { work.result = {}; }
@@ -144,7 +146,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
             {
                 auto baseline = work.result.baseline;
                 if (work.reload)
-                    baseline = work.id ? baselineFor(work.path, *work.id, cancel) : nullptr;
+                    baseline = work.id ? baselineFor(work.path, *work.id, cancel, work.hint) : nullptr;
                 work.result = CompareGitText(baseline, work.buffer, work.stopping);
             }
         }
@@ -200,6 +202,7 @@ struct GitChanges::State : std::enable_shared_from_this<State>
             probe ? std::string{} : std::string(static_cast<const char*>(editor.CharacterPointer()), length),
             reload, {overlay.baseline, {}}, probe};
         work->session = session;
+        work->hint = hint;
         auto* task = g_task_new(nullptr, cancel, done, nullptr);
         g_task_set_task_data(task, work, [](gpointer data) { delete static_cast<Work*>(data); });
         g_task_run_in_thread(task, run);
@@ -299,8 +302,9 @@ void GitChanges::blame(int line)
     g_object_unref(task);
 }
 
-void GitChanges::setFile(GFile* file)
+void GitChanges::setFile(GFile* file, std::optional<Encoding> hint)
 {
+    state->hint = hint;
     char* path = file ? g_file_get_path(file) : nullptr;
     cancelBlame();
     state->path = path ? path : "";

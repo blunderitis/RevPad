@@ -18,6 +18,7 @@
 #include "LexStyles.h"
 #include "LanguageDetection.h"
 #include "SimpleIni.h"
+#include "WindowsFile.h"
 #include "StringUtils.h"
 #include "UnicodeUtils.h"
 #include "PathUtils.h"
@@ -74,6 +75,7 @@ CLexStyles::~CLexStyles()
 
 CLexStyles& CLexStyles::Instance()
 {
+    std::lock_guard lock(access);
     static CLexStyles instance;
     if (!instance.m_bLoaded)
     {
@@ -151,6 +153,9 @@ void CLexStyles::ParseStyle(
 
 void CLexStyles::Load()
 {
+    std::lock_guard lock(access);
+    lexDetectStrings.clear();
+    m_defaultLexers.clear();
     std::vector<std::tuple<std::unique_ptr<CSimpleIni>, bool>> inis;
     DWORD                                                      resLen  = 0;
     const char*                                                resData = CAppUtils::GetResourceData(L"config", IDR_LEXSTYLES, resLen);
@@ -292,9 +297,10 @@ void CLexStyles::Load()
                     lexerData.annotations[data.second.sRegex] = data.second.sText;
                 }
             }
+            if (!isUserConfig) m_defaultLexers[lex] = lexerData;
             m_lexerData[lexerData.id] = std::move(lexerData);
             if (isUserConfig)
-                m_userLexerData[lexerData.id] = std::move(userLexerData);
+                m_userLexerData[lex] = std::move(userLexerData);
         }
     }
 
@@ -358,7 +364,7 @@ void CLexStyles::Load()
             std::wstring filters;
             for (const auto& e : exts)
             {
-                m_extLang.insert({CUnicodeUtils::StdGetUTF8(e), utf8LangKey});
+                if (!isUserConfig) m_extLang.insert({CUnicodeUtils::StdGetUTF8(e), utf8LangKey});
                 if (isUserConfig)
                     m_userExtLang[CUnicodeUtils::StdGetUTF8(e)] = utf8LangKey;
                 else
@@ -454,7 +460,7 @@ void CLexStyles::Load()
                     LexDetectStrings lds;
                     lds.lang      = "+" + CUnicodeUtils::StdGetUTF8(langKey);
                     lds.firstLine = CUnicodeUtils::StdGetUTF8(ini->GetValue(langSect.c_str(), sk));
-                    auto sExts    = CUnicodeUtils::StdGetUTF8(ini->GetValue(langSect.c_str(), L"DetectionStringExts"));
+                    auto sExts    = CUnicodeUtils::StdGetUTF8(ini->GetValue(langSect.c_str(), L"DetectionStringExts", L""));
                     stringtok(lds.extensions, sExts, true, ";");
                     lexDetectStrings.push_back(std::move(lds));
                 }
@@ -463,7 +469,7 @@ void CLexStyles::Load()
                     LexDetectStrings lds;
                     lds.lang      = "-" + CUnicodeUtils::StdGetUTF8(langKey);
                     lds.firstLine = CUnicodeUtils::StdGetUTF8(ini->GetValue(langSect.c_str(), sk));
-                    auto sExts    = CUnicodeUtils::StdGetUTF8(ini->GetValue(langSect.c_str(), L"DetectionStringExts"));
+                    auto sExts    = CUnicodeUtils::StdGetUTF8(ini->GetValue(langSect.c_str(), L"DetectionStringExts", L""));
                     stringtok(lds.extensions, sExts, true, ";");
                     lexDetectStrings.push_back(std::move(lds));
                 }
@@ -562,6 +568,7 @@ void CLexStyles::GenerateUserKeywords(LanguageData& ld)
 
 void CLexStyles::Reload()
 {
+    std::lock_guard lock(access);
     m_extLang.clear();
     m_fileLang.clear();
     m_langData.clear();
@@ -616,16 +623,6 @@ std::string CLexStyles::GetLanguageForPath(const std::wstring& path)
     });
     if (it != m_pathsLang.end())
     {
-        // move the path to the top of the list
-        for (auto li = m_pathsForLang.begin(); li != m_pathsForLang.end(); ++li)
-        {
-            if (_wcsicmp(it->first.c_str(), li->c_str()) == 0)
-            {
-                m_pathsForLang.erase(li);
-                m_pathsForLang.push_front(it->first);
-                break;
-            }
-        }
         return it->second;
     }
 
@@ -640,6 +637,8 @@ std::string CLexStyles::GetLanguageForPath(const std::wstring& path)
     }
     auto ext = CUnicodeUtils::StdGetUTF8(CPathUtils::GetFileExtension(path));
 
+    for (const auto& [extension, name] : m_userExtLang)
+        if (_stricmp(extension.c_str(), ext.c_str()) == 0) return name;
     auto eit = std::ranges::find_if(m_extLang, [&](const auto& toFind) {
         return _stricmp(toFind.first.c_str(), ext.c_str()) == 0;
     });
@@ -680,9 +679,9 @@ std::string CLexStyles::GetLanguageForDocument(const CDocument& doc, const CScin
     if (!lang.empty() && !hasExtOverride)
         return lang;
 
-    edit.Scintilla().SetDocPointer(doc.m_document);
-    OnOutOfScope(
-        edit.Scintilla().SetDocPointer(nullptr););
+    const bool attach = edit.Scintilla().DocPointer() != doc.m_document;
+    if (attach) edit.Scintilla().SetDocPointer(doc.m_document);
+    OnOutOfScope(if (attach) edit.Scintilla().SetDocPointer(nullptr););
 
     const auto sample = LanguageDetection::sample(edit.Scintilla());
     auto line = LanguageDetection::firstLine(sample);
@@ -782,17 +781,16 @@ void CLexStyles::ReplaceVariables(std::wstring& s, const std::unordered_map<std:
     while (pos != std::wstring::npos)
     {
         size_t       pos2    = s.find(L')', pos);
-        std::wstring varName = s.substr(pos, pos2 - pos + 1);
-        auto         foundIt = vars.find(varName);
-        if (foundIt != vars.end())
-        {
-            s = s.substr(0, pos) + foundIt->second + s.substr(pos2 + 1);
-        }
+        if (pos2 == std::wstring::npos) break;
+        const auto found = vars.find(s.substr(pos, pos2 - pos + 1));
+        if (found == vars.end())
+            pos = pos2 + 1;
         else
         {
-            DebugBreak();
+            s.replace(pos, pos2 - pos + 1, found->second);
+            pos += found->second.size();
         }
-        pos = s.find(L"$(", pos2);
+        pos = s.find(L"$(", pos);
     }
 }
 
@@ -878,6 +876,7 @@ void CLexStyles::SetUserFontStyle(int id, int style, FontStyle fontstyle)
 
 void CLexStyles::ResetUserData()
 {
+    std::lock_guard lock(access);
     m_userLexerData.clear();
     m_userExtLang.clear();
     m_extLang.clear();
@@ -889,15 +888,27 @@ void CLexStyles::ResetUserData()
     Load();
 }
 
+static bool WriteStyles(const CSimpleIni& ini, const std::wstring& path)
+{
+    std::string bytes;
+    if (ini.SaveString(bytes) < 0 || bytes.size() > MAXDWORD) return false;
+    const auto error = WindowsFile::Replace(path, [&](HANDLE output) {
+        return WindowsFile::Write(output, bytes.data(), static_cast<DWORD>(bytes.size()));
+    });
+    if (error) MessageBoxW(nullptr, L"Could not save your styles. Previous settings were preserved.", path.c_str(), MB_ICONERROR);
+    return !error;
+}
+
 void CLexStyles::ResetUserData(const std::string& language)
 {
+    std::lock_guard lock(access);
     CSimpleIni ini;
     ini.SetUnicode();
     std::wstring userStyleFile = CAppUtils::GetDataPath() + L"\\userconfig";
 
     if (PathFileExists(userStyleFile.c_str()))
     {
-        ini.LoadFile(userStyleFile.c_str());
+        if (ini.LoadFile(userStyleFile.c_str()) < 0) return;
     }
     const auto& lexData = CLexStyles::Instance().GetLexerDataForLang(language);
     const auto  lexID   = lexData.id;
@@ -910,22 +921,20 @@ void CLexStyles::ResetUserData(const std::string& language)
         }
     }
 
-    FILE* pFile = nullptr;
-    _wfopen_s(&pFile, userStyleFile.c_str(), L"wb");
-    ini.SaveFile(pFile);
-    fclose(pFile);
+    if (!WriteStyles(ini, userStyleFile)) return;
     ResetUserData();
 }
 
 void CLexStyles::SaveUserData()
 {
+    std::lock_guard lock(access);
     CSimpleIni ini;
     ini.SetUnicode();
     std::wstring userStyleFile = CAppUtils::GetDataPath() + L"\\userconfig";
 
     if (PathFileExists(userStyleFile.c_str()))
     {
-        ini.LoadFile(userStyleFile.c_str());
+        if (ini.LoadFile(userStyleFile.c_str()) < 0) return;
     }
 
     for (const auto& [lexerId, lexerData] : m_userLexerData)
@@ -947,7 +956,7 @@ void CLexStyles::SaveUserData()
             }
         }
         bool        hasChangedEntries = false;
-        const auto& origStyleData     = m_lexerData[lexerId].styles;
+        const auto& origStyleData     = m_defaultLexers[lexerId].styles;
         for (const auto& [styleId, styleData] : lexerData.styles)
         {
             std::wstring style = CStringUtils::Format(L"Style%d", styleId);
@@ -1022,16 +1031,14 @@ void CLexStyles::SaveUserData()
         ++pCount;
     }
 
-    FILE* pFile = nullptr;
-    _wfopen_s(&pFile, userStyleFile.c_str(), L"wb");
-    ini.SaveFile(pFile);
-    fclose(pFile);
+    if (!WriteStyles(ini, userStyleFile)) return;
 
     ResetUserData();
 }
 
 void CLexStyles::SetUserExt(const std::wstring& ext, const std::string& lang)
 {
+    std::lock_guard lock(access);
     auto iter    = m_userExtLang.begin();
     auto endIter = m_userExtLang.end();
     while (iter != endIter)
@@ -1134,6 +1141,7 @@ std::unordered_map<std::string, std::string> CLexStyles::GetAutoCompleteWords() 
 
 void CLexStyles::SetLangForPath(const std::wstring& path, const std::string& language)
 {
+    std::lock_guard lock(access);
     std::string lang = GetLanguageForPath(path);
     // there's nothing to do if the language is already set for that path
     if (lang.compare(language))

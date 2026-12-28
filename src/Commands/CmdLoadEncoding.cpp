@@ -65,7 +65,7 @@ BOOL CALLBACK CodePageEnumerator(LPTSTR lpCodePageString)
         codepages.push_back(CodePageItem(1201, true, L"UTF-16 Big Endian", CP_CATEGORY_MAIN));
         codepages.push_back(CodePageItem(12000, true, L"UTF-32 Little Endian", CP_CATEGORY_MAIN));
         codepages.push_back(CodePageItem(12001, true, L"UTF-32 Big Endian", CP_CATEGORY_MAIN));
-        for (int i = 5; i > 0; --i)
+        for (int i = 1; i <= 5; ++i)
         {
             auto sKey = CStringUtils::Format(L"%02d", i);
             UINT cp   = static_cast<UINT>(CIniSettings::Instance().GetInt64(L"codepagemru", sKey.c_str(), 0));

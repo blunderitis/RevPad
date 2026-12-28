@@ -1,6 +1,11 @@
 #include "Preferences.h"
 #include "Language.h"
 #include <algorithm>
+#include <map>
+#include <memory>
+#include <glib/gstdio.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace
 {
@@ -56,9 +61,50 @@ Preferences& Preferences::get()
     return prefs;
 }
 
+namespace
+{
+using Keys = std::map<std::pair<std::string, std::string>, std::string>;
+
+Keys settingsValues(GKeyFile* config)
+{
+    Keys result;
+    auto** groups = g_key_file_get_groups(config, nullptr);
+    for (auto** group = groups; group && *group; ++group)
+    {
+        auto** keys = g_key_file_get_keys(config, *group, nullptr, nullptr);
+        for (auto** key = keys; key && *key; ++key)
+        {
+            auto* value = g_key_file_get_value(config, *group, *key, nullptr);
+            if (value) result.emplace(std::make_pair(*group, *key), value);
+            g_free(value);
+        }
+        g_strfreev(keys);
+    }
+    g_strfreev(groups);
+    return result;
+}
+
+bool loadSettings(GKeyFile* config, const std::string& path)
+{
+    GError* error = nullptr;
+    if (g_key_file_load_from_file(config, path.c_str(), G_KEY_FILE_KEEP_COMMENTS, &error))
+        return true;
+    const bool missing = g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+    if (!missing) g_warning("Keeping unreadable RevPad settings intact: %s", error->message);
+    g_error_free(error);
+    return missing;
+}
+}
+
 Preferences::Preferences() : config(g_key_file_new()), path(std::string(g_get_user_config_dir()) + "/revpad/settings.ini")
 {
-    g_key_file_load_from_file(config, path.c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr);
+    if (!loadSettings(config, path))
+    {
+        g_key_file_unref(config);
+        config = g_key_file_new();
+        return;
+    }
+    baseline = settingsValues(config);
     if (!g_key_file_has_key(config, "workspace", "last-folder", nullptr))
     {
         auto folders = readList(config, "recent", "folders");
@@ -70,15 +116,50 @@ Preferences::Preferences() : config(g_key_file_new()), path(std::string(g_get_us
     }
 }
 
-Preferences::~Preferences() { g_key_file_unref(config); }
+Preferences::~Preferences()
+{
+    if (retryFlush) g_source_remove(retryFlush);
+    g_key_file_unref(config);
+}
 
-void Preferences::flush() const
+void Preferences::flush()
 {
     gchar* directory = g_path_get_dirname(path.c_str());
     g_mkdir_with_parents(directory, 0700);
     g_free(directory);
+    // Serialize the read/merge/replace across instances, including creation.
+    const int fd = g_open((path + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) { g_warning("Could not lock RevPad preferences: %s", g_strerror(errno)); return; }
+    struct Lock { int fd; ~Lock() { close(fd); } } lock{fd};
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0)
+    {
+        if (errno != EWOULDBLOCK)
+            g_warning("Could not lock RevPad preferences: %s", g_strerror(errno));
+        else if (!retryFlush)
+            retryFlush = g_timeout_add(100, +[](gpointer data) -> gboolean {
+                auto* prefs = static_cast<Preferences*>(data);
+                prefs->retryFlush = 0;
+                prefs->flush();
+                return G_SOURCE_REMOVE;
+            }, this);
+        return;
+    }
+    if (retryFlush)
+    {
+        g_source_remove(retryFlush);
+        retryFlush = 0;
+    }
+    std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> latest(g_key_file_new(), g_key_file_unref);
+    if (!loadSettings(latest.get(), path)) return;
+    auto local = settingsValues(config);
+    for (const auto& [key, value] : baseline)
+        if (!local.contains(key))
+            g_key_file_remove_key(latest.get(), key.first.c_str(), key.second.c_str(), nullptr);
+    for (const auto& [key, value] : local)
+        if (!baseline.contains(key) || baseline.at(key) != value)
+            g_key_file_set_value(latest.get(), key.first.c_str(), key.second.c_str(), value.c_str());
     gsize length = 0;
-    gchar* text = g_key_file_to_data(config, &length, nullptr);
+    gchar* text = g_key_file_to_data(latest.get(), &length, nullptr);
     auto* file = g_file_new_for_path(path.c_str());
     GError* error = nullptr;
     if (!g_file_replace_contents(file, text, length, nullptr, FALSE, G_FILE_CREATE_PRIVATE, nullptr, nullptr, &error))
@@ -86,6 +167,7 @@ void Preferences::flush() const
         g_warning("Could not save RevPad preferences: %s", error->message);
         g_error_free(error);
     }
+    else baseline = std::move(local);
     g_object_unref(file);
     g_free(text);
 }

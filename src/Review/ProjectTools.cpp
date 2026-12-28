@@ -30,6 +30,8 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
     if (auto pos = text.find(panic); pos != text.npos) text.remove_prefix(pos + panic.size());
     // file:line[:column], or MSVC's file(line[,column]). Skip drive letters and
     // parentheses in filenames. Only real files become navigation targets.
+    constexpr size_t maxPathBytes = 4096;
+    unsigned candidates = 0;
     for (auto pos = text.find_first_of(":("); pos != text.npos; pos = text.find_first_of(":(", pos + 1))
     {
         int line = 0;
@@ -49,6 +51,7 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
             if (ptr == end || *ptr != ')') continue;
         }
         else if (*parsed.ptr != ':' && *parsed.ptr != ' ') continue;
+        if (pos > maxPathBytes || ++candidates > 16) break;
         auto name = pathFromUtf8(text.substr(0, pos));
         auto file = (cwd / name).lexically_normal();
         std::error_code ec;
@@ -66,7 +69,7 @@ Spot location(std::string_view text, const fs::path& cwd, const fs::path& projec
         if (!fs::is_regular_file(file, ec))
         {
             auto bracket = text.rfind(" [");
-            if (bracket != text.npos && text.back() == ']')
+            if (bracket != text.npos && text.size() - bracket <= maxPathBytes && text.back() == ']')
                 file = (project / pathFromUtf8(text.substr(bracket + 2, text.size() - bracket - 3))).parent_path() / name;
         }
         if (fs::is_regular_file(file, ec)) return {file.lexically_normal(), line, line, {}, true};
@@ -95,13 +98,21 @@ unsigned long execute(const Command& command, const fs::path& cwd, const fs::pat
                 from += marker.size();
                 if (from >= line.size() - 1)
                     break;
-                auto directory = pathFromUtf8(line.substr(from, line.size() - from - 1));
-                base = marker == entering ? directory : directory.parent_path();
+                try
+                {
+                    auto directory = pathFromUtf8(line.substr(from, line.size() - from - 1));
+                    base = marker == entering ? directory : directory.parent_path();
+                }
+                catch (const std::system_error&) {} // Legacy build tools can emit non-UTF-8 paths.
+                catch (const std::range_error&) {}
                 break;
             }
         }
         if (inspect) inspect(line);
-        auto spot = location(line, base, cwd, command.tool == "cargo");
+        Spot spot{};
+        try { spot = location(line, base, cwd, command.tool == "cargo"); }
+        catch (const std::system_error&) {} // Show the output even without a navigable path.
+        catch (const std::range_error&) {}
         auto detail = Wide(line);
         if (!detail.empty()) last = detail;
         output({spot.file.empty() ? L"Output" : L"Diagnostic", std::move(detail), std::move(spot), {}});

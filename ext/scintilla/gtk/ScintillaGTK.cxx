@@ -1133,7 +1133,7 @@ bool ScintillaGTK::ModifyScrollBars(Sci::Line nMax, Sci::Line nPage) {
 	int horizEndPreferred = scrollWidth;
 	if (horizEndPreferred < 0)
 		horizEndPreferred = 0;
-	const unsigned int pageWidth = static_cast<unsigned int>(rcText.Width());
+	const unsigned int pageWidth = rcText.Width() > 0 ? static_cast<unsigned int>(rcText.Width()) : 0;
 	const unsigned int pageIncrement = pageWidth / 3;
 	const unsigned int charWidth = static_cast<unsigned int>(vs.styles[STYLE_DEFAULT].aveCharWidth);
 	if (gtk_adjustment_get_upper(adjustmenth) != horizEndPreferred ||

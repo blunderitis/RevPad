@@ -328,7 +328,12 @@ void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build,
         g_object_set_data(G_OBJECT(review.parent), review.job->tests ? "project-tests" : review.job->build ? "project-build" : "code-review", nullptr);
     }), review);
     review->timer = g_timeout_add(100, refresh, review);
-    auto* task = g_task_new(nullptr, nullptr, nullptr, nullptr);
+    // Keep the main context alive until the cancelled job has reaped its process group.
+    auto* app = gtk_window_get_application(parent);
+    if (app) g_application_hold(G_APPLICATION(app));
+    auto* task = g_task_new(app, nullptr, +[](GObject* app, GAsyncResult*, gpointer) {
+        if (app) g_application_release(G_APPLICATION(app));
+    }, nullptr);
     g_task_set_task_data(task, new std::shared_ptr<ScanJob>(job), [](gpointer data) {
         delete static_cast<std::shared_ptr<ScanJob>*>(data);
     });

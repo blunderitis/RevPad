@@ -275,7 +275,7 @@ void Runtime::install()
     ReviewPlatform::TempDirectory temp;
     const auto archive = temp.path / "package.tar.gz";
     const auto log = temp.path / "install.log";
-    auto url = "https://github.com/mandala-dev/plague-scheme/releases/download/" + std::string(release) + "/" + package();
+    auto url = "https://github.com/blunderitis/plague-scheme/releases/download/" + std::string(release) + "/" + package();
     auto download = ReviewPlatform::run(curl, {"-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
         "--connect-timeout", "10", "--max-time", "50", "--max-filesize", std::to_string(assetBytes),
         "-o", archive, url}, temp.path, log, stopping);

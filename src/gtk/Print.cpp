@@ -11,12 +11,12 @@ namespace
 {
 // FormatRange lays out entire display lines. A separate document keeps text outside
 // a partial-line selection off the page and leaves the active document untouched.
-struct SelectionDocument
+struct PrintDocument
 {
     GtkWidget* window{};
     Scintilla::ScintillaCall editor;
 
-    void prepare(Scintilla::ScintillaCall& source)
+    void prepare(Scintilla::ScintillaCall& source, bool selectionOnly)
     {
         window = gtk_offscreen_window_new();
         auto* widget = scintilla_object_new();
@@ -28,9 +28,11 @@ struct SelectionDocument
             scintilla_object_send_message(sci, SCI_GETDIRECTPOINTER, 0, 0));
         editor.SetCodePage(SC_CP_UTF8);
         std::array<bool, 256> copied{};
-        for (int i = 0; i < source.Selections(); ++i)
+        source.Colourise(0, -1);
+        for (int i = 0; i < (selectionOnly ? source.Selections() : 1); ++i)
         {
-            auto start = source.SelectionNStart(i), end = source.SelectionNEnd(i);
+            auto start = selectionOnly ? source.SelectionNStart(i) : 0;
+            auto end = selectionOnly ? source.SelectionNEnd(i) : source.Length();
             if (start == end) continue;
             if (editor.Length()) editor.AppendText(1, "\n");
             auto offset = editor.Length();
@@ -59,17 +61,17 @@ struct SelectionDocument
         editor.SetPrintColourMode(Scintilla::PrintOption::BlackOnWhite);
     }
 
-    ~SelectionDocument() { if (window) gtk_widget_destroy(window); }
+    ~PrintDocument() { if (window) gtk_widget_destroy(window); }
 };
 
 struct PrintJob
 {
     Scintilla::ScintillaCall& editor;
-    const char* title;
+    std::string title;
     std::vector<Scintilla::Position> pages;
     Scintilla::Position end;
-    bool tooSmall = false;
-    SelectionDocument selection;
+    bool tooSmall = false, printSelection = false;
+    PrintDocument selection;
 
     Scintilla::Position format(GtkPrintContext* context, Scintilla::Position start, bool draw)
     {
@@ -78,7 +80,7 @@ struct PrintJob
         int height = static_cast<int>(gtk_print_context_get_height(context));
         Scintilla::RangeToFormatFull range{cr, cr, {0, 20, width, height - 20}, {0, 0, width, height}, {start, end}};
         cairo_save(cr);
-        auto& view = selection.window ? selection.editor : editor;
+        auto& view = printSelection ? selection.editor : editor;
         auto next = view.FormatRangeFull(draw, &range);
         cairo_restore(cr);
         return next;
@@ -121,17 +123,19 @@ GtkPrintOperationResult printDocument(GtkWindow* parent, Scintilla::ScintillaCal
     if (exportPath)
         gtk_print_operation_set_export_filename(operation, exportPath);
 
-    PrintJob job{editor, title, {}, editor.Length()};
-    auto previous = editor.PrintColourMode();
-    editor.SetPrintColourMode(Scintilla::PrintOption::BlackOnWhite);
+    // Printing pumps events. Own all text and styles before the source tab can close.
+    PrintDocument document;
+    document.prepare(editor, false);
+    PrintJob job{document.editor, title ? title : "", {}, document.editor.Length()};
+    if (!editor.SelectionEmpty()) job.selection.prepare(editor, true);
     g_signal_connect(operation, "begin-print", G_CALLBACK(+[](GtkPrintOperation* operation, GtkPrintContext* context, gpointer data) {
         auto& job = *static_cast<PrintJob*>(data);
         Scintilla::Position start = 0;
         auto* settings = gtk_print_operation_get_print_settings(operation);
         if (settings && gtk_print_settings_get_print_pages(settings) == GTK_PRINT_PAGES_SELECTION)
         {
-            job.selection.prepare(job.editor);
-            job.end = job.selection.editor.Length();
+            job.printSelection = job.selection.window != nullptr;
+            if (job.printSelection) job.end = job.selection.editor.Length();
         }
         do
         {
@@ -149,14 +153,13 @@ GtkPrintOperationResult printDocument(GtkWindow* parent, Scintilla::ScintillaCal
     }), &job);
     g_signal_connect(operation, "draw-page", G_CALLBACK(+[](GtkPrintOperation*, GtkPrintContext* context, gint page, gpointer data) {
         auto& job = *static_cast<PrintJob*>(data);
-        job.label(context, job.title, 0);
+        job.label(context, job.title.c_str(), 0);
         job.format(context, job.pages[page], true);
         auto footer = std::to_string(page + 1) + " / " + std::to_string(job.pages.size());
         job.label(context, footer.c_str(), gtk_print_context_get_height(context) - 16);
     }), &job);
     auto result = gtk_print_operation_run(operation, exportPath ? GTK_PRINT_OPERATION_ACTION_EXPORT :
         quickPrint ? GTK_PRINT_OPERATION_ACTION_PRINT : GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, parent, error);
-    editor.SetPrintColourMode(previous);
     g_object_unref(operation);
     if (job.tooSmall && result != GTK_PRINT_OPERATION_RESULT_ERROR)
     {

@@ -174,6 +174,9 @@ private:
     CDocScroll                       m_docScroll;
     CScrollTool                      m_scrollTool;
     sptr_t                           m_selTextMarkerCount;
+    std::string                      lastSelText;
+    Scintilla::Position              lastStopPosition = 0;
+    sptr_t                           lastCaretPos = -1;
     bool                             m_bCursorShown;
     bool                             m_bScratch;
     bool                             m_eraseBkgnd;

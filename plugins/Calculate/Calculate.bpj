@@ -68,6 +68,7 @@ function Execute()
 				BowPad.SetClipboardData(s, "");
 			}
 			if (hex) {
+				var r = Number(s);
 				out.push ("HEX:");
 				s = r >= 0 ? "0x" + r.toString(16).toUpperCase() : "-0x" + (-r).toString(16).toUpperCase();
 				out.push (s);

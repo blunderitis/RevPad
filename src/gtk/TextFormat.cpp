@@ -1,4 +1,5 @@
 #include "TextFormat.h"
+#include "DocumentFile.h"
 #include "EncodingDetection.h"
 #include "../EditorHistory.h"
 #include <editorconfig/editorconfig.h>
@@ -304,7 +305,7 @@ SaveEdits prepareSave(std::string& text, const FileRules& rules, Scintilla::EndO
     bool unicode = editor.LineEndTypesActive() == Scintilla::LineEndType::Unicode;
     bool terminated = text.ends_with('\r') || text.ends_with('\n') ||
                       (unicode && (text.ends_with("\xc2\x85") || text.ends_with("\xe2\x80\xa8") || text.ends_with("\xe2\x80\xa9")));
-    if (rules.finalNewline && !terminated)
+    if (rules.finalNewline && !text.empty() && !terminated)
     {
         edits.newline = eol == Scintilla::EndOfLine::CrLf ? "\r\n" : eol == Scintilla::EndOfLine::Cr ? "\r" : "\n";
         text += edits.newline;
@@ -326,15 +327,20 @@ void SaveEdits::apply(Scintilla::ScintillaCall& editor) const
 
 bool loadText(GFile* file, std::string& text, Encoding& encoding, gchar** etag, GError** error, std::string* digest, std::optional<Encoding> hint)
 {
-    gchar* contents = nullptr;
-    gsize length = 0;
-    if (!g_file_load_contents(file, nullptr, &contents, &length, etag, error))
-        return false;
-    text.assign(contents, length);
-    if (digest)
-        *digest = contentDigest(text);
-    g_free(contents);
-    return decodeFile(text, encoding, error, hint ? hint : fileRules(file).encoding);
+    if (!readDocumentBytes(file, text, etag, error)) return false;
+    if (digest) *digest = contentDigest(text);
+    if (!hint)
+    {
+        auto configured = fileRules(file).encoding;
+        if ((configured == Encoding::Utf16LEPlain || configured == Encoding::Utf16BEPlain) &&
+            text.find('\0') == text.npos && g_utf8_validate(text.data(), text.size(), nullptr))
+            configured.reset();
+        hint = configured;
+    }
+    if (!decodeFile(text, encoding, error, hint)) return false;
+    if (text.size() < G_MAXINT) return true;
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "The decoded file exceeds the 2 GiB limit.");
+    return false;
 }
 
 std::string contentDigest(std::string_view bytes)

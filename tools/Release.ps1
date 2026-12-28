@@ -8,7 +8,7 @@ function Run($program, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$program exited with code $LASTEXITCODE." }
 }
 
-$repo = 'mandala-dev/RevPad'
+$repo = 'blunderitis/RevPad'
 $productVersion = (Get-Content version.txt -TotalCount 1).Trim()
 if ($productVersion -notmatch '^(\d+\.\d+)\.0\.0$') { throw 'Unexpected release version in version.txt.' }
 $version = $Matches[1]
@@ -98,7 +98,10 @@ if ($Draft) {
     [IO.File]::WriteAllText((Join-Path $PWD $notesFile), "<details>`n<summary>Changeset</summary>`n`n$changeset`n`n</details>")
     $existing = $releases | Where-Object tagName -eq $tag
     if ($existing) {
-        $details = Run gh @('release','view',$tag,'--repo',$repo,'--json','isDraft,targetCommitish') | ConvertFrom-Json
+        $details = Run gh @('release','view',$tag,'--repo',$repo,'--json','isDraft,targetCommitish,body') | ConvertFrom-Json
+        if ($details.isDraft -and $details.body -match '(?m)^\s*(?:#+\s+)?Release coordination\s*$') {
+            throw "Use the coordinated release workflow for $tag. This script cannot replace its draft."
+        }
         if (!$details.isDraft -and $Publish -and $tagRefs -and (($tagRefs -split "\s+") -contains $commit)) {
             # Publication succeeded on a previous run. Resume asset verification and cleanup.
         } elseif (!$details.isDraft -or $details.targetCommitish -ne $commit) {

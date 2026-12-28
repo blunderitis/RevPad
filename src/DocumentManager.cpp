@@ -18,6 +18,7 @@
 #include "stdafx.h"
 #include "RevPad.h"
 #include "DocumentManager.h"
+#include "WindowsEncoding.h"
 #include "SmartHandle.h"
 #include "UnicodeUtils.h"
 #include "SysInfo.h"
@@ -136,59 +137,6 @@ std::map<std::string, int, ICaseComp> encodings = {
 
 CDocument g_emptyDoc;
 
-class VectorLoader : public Scintilla::ILoader
-{
-public:
-    VectorLoader(std::vector<char>& data)
-        : m_data(data)
-    {
-    }
-    virtual ~VectorLoader() = default;
-
-    int SCI_METHOD AddData(const char* data, Sci_Position length) override
-    {
-        m_data.insert(m_data.end(), data, data + length);
-        return static_cast<int>(m_data.size());
-    }
-
-    void* SCI_METHOD ConvertToDocument() override
-    {
-        return nullptr;
-    }
-
-    int SCI_METHOD Release() override
-    {
-        return 0;
-    }
-
-private:
-    std::vector<char>& m_data;
-};
-
-wchar_t WideCharSwap(wchar_t nValue)
-{
-    return (((nValue >> 8)) | (nValue << 8));
-}
-
-UINT64 WordSwapBytes(UINT64 nValue)
-{
-    return ((nValue & 0xff00ff00ff00ff) << 8) | ((nValue >> 8) & 0xff00ff00ff00ff); // swap BYTESs in WORDs
-}
-
-UINT32 DwordSwapBytes(UINT32 nValue)
-{
-    UINT32 nRet = (nValue << 16) | (nValue >> 16);                     // swap WORDs
-    nRet        = ((nRet & 0xff00ff) << 8) | ((nRet >> 8) & 0xff00ff); // swap BYTESs in WORDs
-    return nRet;
-}
-
-UINT64 DwordSwapBytes(UINT64 nValue)
-{
-    UINT64 nRet = ((nValue & 0xffff0000ffffL) << 16) | ((nValue >> 16) & 0xffff0000ffffL); // swap WORDs in DWORDs
-    nRet        = ((nRet & 0xff00ff00ff00ff) << 8) | ((nRet >> 8) & 0xff00ff00ff00ff);     // swap BYTESs in WORDs
-    return nRet;
-}
-
 EOLFormat SenseEOLFormat(const char* data, DWORD len)
 {
     for (size_t i = 0; i < len; i++)
@@ -218,180 +166,6 @@ void CheckForTabs(const char* data, DWORD len, TabSpace& tabSpace)
                 break;
             }
         }
-    }
-}
-
-void LoadSomeUtf8(Scintilla::ILoader& edit, bool hasBOM, bool bFirst, DWORD& lenFile, char* data, EOLFormat& eolFormat, TabSpace& tabSpace)
-{
-    char* pData = data;
-    // Nothing to convert, just pass it to Scintilla
-    if (bFirst && hasBOM)
-    {
-        pData += 3;
-        lenFile -= 3;
-    }
-    if (eolFormat == EOLFormat::Unknown_Format)
-        eolFormat = SenseEOLFormat(pData, lenFile);
-    if (tabSpace != TabSpace::Tabs)
-        CheckForTabs(pData, lenFile, tabSpace);
-    edit.AddData(pData, lenFile);
-    if (bFirst && hasBOM)
-        lenFile += 3;
-}
-
-void loadSomeUtf16Le(Scintilla::ILoader& edit, bool hasBOM, bool bFirst, DWORD& lenFile,
-                     char* data, char* charBuf, int charBufSize, wchar_t* wideBuf, EOLFormat& eolFormat, TabSpace& tabSpace)
-{
-    char* pData = data;
-    if (bFirst && hasBOM)
-    {
-        pData += 2;
-        lenFile -= 2;
-    }
-    memcpy(wideBuf, pData, lenFile);
-    int charLen = WideCharToMultiByte(CP_UTF8, 0, wideBuf, lenFile / 2, charBuf, charBufSize, nullptr, nullptr);
-    if (eolFormat == EOLFormat::Unknown_Format)
-        eolFormat = SenseEOLFormat(charBuf, charLen);
-    if (tabSpace != TabSpace::Tabs)
-        CheckForTabs(charBuf, charLen, tabSpace);
-    edit.AddData(charBuf, charLen);
-    if (bFirst && hasBOM)
-        lenFile += 2;
-}
-
-void loadSomeUtf16Be(Scintilla::ILoader& edit, bool hasBOM, bool bFirst, DWORD& lenFile,
-                     char* data, char* charBuf, int charBufSize, wchar_t* wideBuf, EOLFormat& eolFormat, TabSpace& tabSpace)
-{
-    char* pData = data;
-    if (bFirst && hasBOM)
-    {
-        pData += 2;
-        lenFile -= 2;
-    }
-    memcpy(wideBuf, pData, lenFile);
-    // make in place WORD BYTEs swap
-    UINT64* pQw     = reinterpret_cast<UINT64*>(wideBuf);
-    int     nQWords = lenFile / 8;
-    for (int nQWord = 0; nQWord < nQWords; nQWord++)
-        pQw[nQWord] = WordSwapBytes(pQw[nQWord]);
-
-    wchar_t* pW     = reinterpret_cast<wchar_t*>(pQw);
-    int      nWords = lenFile / 2;
-    for (int nWord = nQWords * 4; nWord < nWords; nWord++)
-        pW[nWord] = WideCharSwap(pW[nWord]);
-
-    int charLen = WideCharToMultiByte(CP_UTF8, 0, wideBuf, lenFile / 2, charBuf, charBufSize, nullptr, nullptr);
-    if (eolFormat == EOLFormat::Unknown_Format)
-        eolFormat = SenseEOLFormat(charBuf, charLen);
-    if (tabSpace != TabSpace::Tabs)
-        CheckForTabs(charBuf, charLen, tabSpace);
-    edit.AddData(charBuf, charLen);
-    if (bFirst && hasBOM)
-        lenFile += 2;
-}
-
-void loadSomeUtf32Be(DWORD lenFile, char* data)
-{
-    UINT64* p64     = reinterpret_cast<UINT64*>(data);
-    int     nQWords = lenFile / 8;
-    for (int nQWord = 0; nQWord < nQWords; nQWord++)
-        p64[nQWord] = DwordSwapBytes(p64[nQWord]);
-
-    UINT32* p32     = reinterpret_cast<UINT32*>(p64);
-    int     nDWords = lenFile / 4;
-    for (int nDword = nQWords * 2; nDword < nDWords; nDword++)
-        p32[nDword] = DwordSwapBytes(p32[nDword]);
-}
-
-void loadSomeUtf32Le(Scintilla::ILoader& edit, bool hasBOM, bool bFirst, DWORD& lenFile,
-                     char* data, char* charBuf, int charBufSize, wchar_t* wideBuf, EOLFormat& eolFormat, TabSpace& tabSpace)
-{
-    char* pData = data;
-    if (bFirst && hasBOM)
-    {
-        pData += 4;
-        lenFile -= 4;
-    }
-    // UTF32 have four bytes per char
-    int      nReadChars = lenFile / 4;
-    UINT32*  p32        = reinterpret_cast<UINT32*>(pData);
-
-    // fill buffer
-    wchar_t* pOut       = static_cast<wchar_t*>(wideBuf);
-    for (int i = 0; i < nReadChars; ++i, ++pOut)
-    {
-        UINT32 zChar = p32[i];
-        if (zChar >= 0x110000)
-        {
-            *pOut = 0xfffd; // ? mark
-        }
-        else if (zChar >= 0x10000)
-        {
-            zChar -= 0x10000;
-            pOut[0] = ((zChar >> 10) & 0x3ff) | 0xd800; // lead surrogate
-            pOut[1] = (zChar & 0x7ff) | 0xdc00;         // trail surrogate
-            pOut++;
-        }
-        else
-        {
-            *pOut = static_cast<wchar_t>(zChar);
-        }
-    }
-    int charLen = WideCharToMultiByte(CP_UTF8, 0, wideBuf, nReadChars, charBuf, charBufSize, nullptr, nullptr);
-    if (eolFormat == EOLFormat::Unknown_Format)
-        eolFormat = SenseEOLFormat(charBuf, charLen);
-    if (tabSpace != TabSpace::Tabs)
-        CheckForTabs(charBuf, charLen, tabSpace);
-    edit.AddData(charBuf, charLen);
-    if (bFirst && hasBOM)
-        lenFile += 4;
-}
-
-void LoadSomeOther(Scintilla::ILoader& edit, int encoding, DWORD lenFile,
-                   int& incompleteMultiByteChar, char* data, char* charBuf, int charBufSize, wchar_t* wideBuf, EOLFormat& eolFormat, TabSpace& tabSpace)
-{
-    // For other encodings, ask system if there are any invalid characters; note that it will
-    // not correctly know if the last character is cut when there are invalid characters inside the text
-    int  wideLen = MultiByteToWideChar(encoding, (lenFile == -1) ? 0 : MB_ERR_INVALID_CHARS, data, lenFile, nullptr, 0);
-    auto lastErr = GetLastError();
-    if (wideLen == 0 && lastErr == ERROR_INVALID_FLAGS)
-        wideLen = MultiByteToWideChar(encoding, 0, data, lenFile, nullptr, 0);
-    lastErr = GetLastError();
-    if (wideLen == 0 && lastErr == ERROR_NO_UNICODE_TRANSLATION)
-    {
-        // Test without last byte
-        if (lenFile > 1)
-            wideLen = MultiByteToWideChar(encoding, MB_ERR_INVALID_CHARS, data, lenFile - 1, nullptr, 0);
-        if (wideLen == 0)
-        {
-            // don't have to check that the error is still ERROR_NO_UNICODE_TRANSLATION,
-            // since only the length parameter changed
-
-            // TODO: should warn user about incorrect loading due to invalid characters
-            // We still load the file, but the system will either strip or replace invalid characters
-            // (including the last character, if cut in half)
-            wideLen = MultiByteToWideChar(encoding, 0, data, lenFile, nullptr, 0);
-        }
-        else
-        {
-            // We found a valid text by removing one byte.
-            incompleteMultiByteChar = 1;
-        }
-    }
-    if (wideLen == 0)
-    {
-        // screw it: load as utf8
-        wideLen = MultiByteToWideChar(CP_UTF8, 0, data, lenFile, nullptr, 0);
-    }
-    if (wideLen > 0)
-    {
-        MultiByteToWideChar(encoding, 0, data, lenFile - incompleteMultiByteChar, wideBuf, wideLen);
-        int charLen = WideCharToMultiByte(CP_UTF8, 0, wideBuf, wideLen, charBuf, charBufSize, nullptr, nullptr);
-        if (eolFormat == EOLFormat::Unknown_Format)
-            eolFormat = SenseEOLFormat(charBuf, charLen);
-        if (tabSpace != TabSpace::Tabs)
-            CheckForTabs(charBuf, charLen, tabSpace);
-        edit.AddData(charBuf, charLen);
     }
 }
 
@@ -456,15 +230,18 @@ DWORD RunSelfElevated(HWND hWnd, const std::wstring& params, bool wait)
     if (!ShellExecuteEx(&shExecInfo))
         return ::GetLastError();
 
-    if (wait && shExecInfo.hProcess)
-        WaitForSingleObject(shExecInfo.hProcess, INFINITE);
-
-    return 0;
+    if (!wait) return ERROR_SUCCESS;
+    DWORD result = 0;
+    if (!shExecInfo.hProcess || WaitForSingleObject(shExecInfo.hProcess, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(shExecInfo.hProcess, &result))
+        return ERROR_PROCESS_ABORTED;
+    return result;
 }
 
 void ShowFileLoadError(HWND hWnd, const std::wstring& fileName, LPCWSTR msg)
 {
     ResString rTitle(g_hRes, IDS_APP_TITLE);
+    if (!hWnd) return; // Background searches skip unreadable files without UI.
     ResString rLoadErr(g_hRes, IDS_FAILEDTOLOADFILE);
     MessageBox(hWnd, CStringUtils::Format(rLoadErr, fileName.c_str(), msg).c_str(), static_cast<LPCWSTR>(rTitle), MB_ICONERROR);
 }
@@ -500,8 +277,6 @@ CDocumentManager::CDocumentManager()
     , m_data{}
 {
     m_scratchScintilla.InitScratch(g_hRes);
-    m_wideBuf = std::make_unique<wchar_t[]>(m_wideBufSize);
-    m_charBuf = std::make_unique<char[]>(m_charBufSize);
 }
 
 CDocumentManager::~CDocumentManager()
@@ -562,7 +337,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         // Capture the access denied error, while it's valid.
         DWORD                 err = GetLastError();
         CFormatMessageWrapper errMsg(err);
-        if ((err == ERROR_ACCESS_DENIED || err == ERROR_WRITE_PROTECT) && (!SysInfo::Instance().IsElevated()))
+        if (hWnd && (err == ERROR_ACCESS_DENIED || err == ERROR_WRITE_PROTECT) && (!SysInfo::Instance().IsElevated()))
         {
             if (!PathIsDirectory(path.c_str()) && AskToElevatePrivilegeForOpening(hWnd, path))
             {
@@ -631,10 +406,17 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
                           CLanguage::Instance().GetTranslatedString(ResString(g_hRes, IDS_ERR_FILETOOBIG)).c_str());
         return doc;
     }
-    auto& edit                    = *pdocLoad;
+    OnOutOfScope(if (pdocLoad) pdocLoad->Release());
+    const auto failLoad = [&](DWORD error) {
+        CFormatMessageWrapper message(error);
+        ShowFileLoadError(hWnd, path, message);
+        return CDocument{};
+    };
+    unsigned long long remaining = fileSize;
+    std::string text;
 
     DWORD lenFile                 = 0;
-    int   incompleteMultiByteChar = 0;
+    size_t carry = 0;
     bool  bFirst                  = true;
     bool  preferUtf8              = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingutf8overansi", 0) != 0;
     bool  useCed                  = CIniSettings::Instance().GetInt64(L"Defaults", L"useCED", 1) != 0;
@@ -644,11 +426,12 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
     int   skip                    = 0;
     do
     {
-        if (!ReadFile(hFile, m_data + incompleteMultiByteChar, ReadBlockSize - incompleteMultiByteChar, &lenFile, nullptr))
-            lenFile = 0;
-        else
-            lenFile += incompleteMultiByteChar;
-        incompleteMultiByteChar = 0;
+        const DWORD requested = static_cast<DWORD>((std::min)(remaining, ReadBlockSize - static_cast<unsigned long long>(carry)));
+        if (!ReadFile(hFile, m_data + carry, requested, &lenFile, nullptr))
+            return failLoad(GetLastError());
+        if (lenFile != requested) return failLoad(ERROR_READ_FAULT);
+        remaining -= lenFile;
+        lenFile += static_cast<DWORD>(carry);
 
         if ((!encodingSet) || (inconclusive && encoding == CP_ACP))
         {
@@ -661,8 +444,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
                 {
                     int  bytesConsumed = 0;
                     bool isReliable    = false;
-                    auto enc           = CompactEncDet::DetectEncoding(m_data + incompleteMultiByteChar,
-                                                                       lenFile - incompleteMultiByteChar,
+                    auto enc           = CompactEncDet::DetectEncoding(m_data, lenFile,
                                                                        nullptr, nullptr, nullptr,
                                                                        Encoding::UNKNOWN_ENCODING,
                                                                        Language::UNKNOWN_LANGUAGE,
@@ -693,38 +475,34 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
                 }
             }
         }
-        encodingSet    = true;
-
+        if (!encodingSet && encoding == 20127)
+            encoding = CP_UTF8;
+        encodingSet = true;
         doc.m_encoding = encoding;
-
-        switch (encoding)
+        std::string_view bytes(m_data, lenFile);
+        const auto mark = WindowsEncoding::Bom(encoding);
+        if (bFirst && !mark.empty() && bytes.starts_with(mark))
         {
-            case -1:
-            case CP_UTF8:
-                LoadSomeUtf8(edit, doc.m_bHasBOM, bFirst, lenFile, m_data, doc.m_format, doc.m_tabSpace);
-                break;
-            case 1200: // UTF16_LE
-                loadSomeUtf16Le(edit, doc.m_bHasBOM, bFirst, lenFile, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-            case 1201: // UTF16_BE
-                loadSomeUtf16Be(edit, doc.m_bHasBOM, bFirst, lenFile, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-            case 12001:                           // UTF32_BE
-                loadSomeUtf32Be(lenFile, m_data); // Doesn't load, falls through to load.
-                [[fallthrough]];
-            case 12000: // UTF32_LE
-                loadSomeUtf32Le(edit, doc.m_bHasBOM, bFirst, lenFile, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-            default:
-                LoadSomeOther(edit, encoding, lenFile, incompleteMultiByteChar, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
+            doc.m_bHasBOM = true;
+            bytes.remove_prefix(mark.size());
         }
-
-        if (incompleteMultiByteChar != 0) // copy bytes to next buffer
-            memcpy(m_data, m_data + ReadBlockSize - incompleteMultiByteChar, incompleteMultiByteChar);
-
+        if (!WindowsEncoding::Decode(encoding, bytes, remaining == 0, text, carry))
+            return failLoad(ERROR_NO_UNICODE_TRANSLATION);
+        if (doc.m_format == EOLFormat::Unknown_Format)
+            doc.m_format = SenseEOLFormat(text.data(), static_cast<DWORD>(text.size()));
+        if (doc.m_tabSpace != TabSpace::Tabs)
+            CheckForTabs(text.data(), static_cast<DWORD>(text.size()), doc.m_tabSpace);
+        if (!text.empty() && pdocLoad->AddData(text.data(), text.size()) != 0)
+            return failLoad(ERROR_NOT_ENOUGH_MEMORY);
+        if (carry) memmove(m_data, m_data + lenFile - carry, carry);
         bFirst = false;
-    } while (lenFile == ReadBlockSize);
+    } while (remaining);
+
+    BY_HANDLE_FILE_INFORMATION finalInfo{};
+    if (!GetFileInformationByHandle(hFile, &finalInfo) ||
+        CompareFileTime(&fi.ftLastWriteTime, &finalInfo.ftLastWriteTime) ||
+        fi.nFileSizeHigh != finalInfo.nFileSizeHigh || fi.nFileSizeLow != finalInfo.nFileSizeLow)
+        return failLoad(ERROR_REVISION_MISMATCH);
 
     if (preferUtf8 && inconclusive && doc.m_encoding == CP_ACP)
         doc.m_encoding = CP_UTF8;
@@ -733,6 +511,8 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         doc.m_format = EOLFormat::Win_Format;
 
     auto loadedDoc = pdocLoad->ConvertToDocument();                                                      // loadedDoc has reference count 1
+    if (!loadedDoc) return failLoad(ERROR_NOT_ENOUGH_MEMORY);
+    pdocLoad = nullptr;
     m_scratchScintilla.Scintilla().SetDocPointer(static_cast<Scintilla::IDocumentEditable*>(loadedDoc)); // doc in scratch has reference count 2 (loadedDoc 1, added one)
     m_scratchScintilla.Scintilla().SetUndoCollection(true);
     m_scratchScintilla.Scintilla().EmptyUndoBuffer();
@@ -749,345 +529,68 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
     return doc;
 }
 
-static bool SaveAsUtf16(const CDocument& doc, char* buf, size_t lengthDoc, CAutoFile& hFile, std::wstring& err)
+DWORD CDocumentManager::WriteDocument(const std::wstring& path, const CDocument& doc, const FILETIME* expected) const
 {
-    constexpr int writeWideBufSize = WriteBlockSize * 2;
-    auto          wideBuf          = std::make_unique<wchar_t[]>(writeWideBufSize);
-    err.clear();
-    DWORD bytesWritten = 0;
-
-    auto  encoding     = doc.m_encoding;
-    auto  hasBOM       = doc.m_bHasBOM;
-    if (doc.m_encodingSaving != -1)
-    {
-        encoding = doc.m_encodingSaving;
-        hasBOM   = doc.m_bHasBOMSaving;
-    }
-
-    if (hasBOM)
-    {
-        BOOL result = FALSE;
-        if (encoding == 1200)
-            result = WriteFile(hFile, "\xFF\xFE", 2, &bytesWritten, nullptr);
-        else
-            result = WriteFile(hFile, "\xFE\xFF", 2, &bytesWritten, nullptr);
-        if (!result || bytesWritten != 2)
-        {
-            CFormatMessageWrapper errMsg;
-            err = errMsg.c_str();
-            return false;
-        }
-    }
-    char* writeBuf = buf;
-    do
-    {
-        int charStart = UTF8Helper::characterStart(writeBuf, static_cast<int>(min(WriteBlockSize, lengthDoc)));
-        int wideLen   = MultiByteToWideChar(CP_UTF8, 0, writeBuf, charStart, wideBuf.get(), writeWideBufSize);
-        if (encoding == 1201)
-        {
-            UINT64* pQw     = reinterpret_cast<UINT64*>(wideBuf.get());
-            int     nQWords = wideLen / 4;
-            for (int nQWord = 0; nQWord < nQWords; nQWord++)
-                pQw[nQWord] = WordSwapBytes(pQw[nQWord]);
-            auto* pW     = reinterpret_cast<wchar_t*>(pQw);
-            int   nWords = wideLen;
-            for (int nWord = nQWords * 4; nWord < nWords; nWord++)
-                pW[nWord] = WideCharSwap(pW[nWord]);
-        }
-        if (!WriteFile(hFile, wideBuf.get(), wideLen * 2, &bytesWritten, nullptr) || wideLen != static_cast<int>(bytesWritten / 2))
-        {
-            CFormatMessageWrapper errMsg;
-            err = errMsg.c_str();
-            return false;
-        }
-        writeBuf += charStart;
-        lengthDoc -= charStart;
-    } while (lengthDoc > 0);
-    return true;
-}
-
-static bool SaveAsUtf32(const CDocument& doc, char* buf, size_t lengthDoc, CAutoFile& hFile, std::wstring& err)
-{
-    constexpr int writeWideBufSize = WriteBlockSize * 2;
-    auto          writeWideBuf     = std::make_unique<wchar_t[]>(writeWideBufSize);
-    auto          writeWide32Buf   = std::make_unique<wchar_t[]>(writeWideBufSize * 2);
-    DWORD         bytesWritten     = 0;
-    BOOL          result           = FALSE;
-
-    auto          encoding         = doc.m_encoding;
-    if (doc.m_encodingSaving != -1)
-        encoding = doc.m_encodingSaving;
-
-    if (encoding == 12000)
-        result = WriteFile(hFile, "\xFF\xFE\0\0", 4, &bytesWritten, nullptr);
-    else
-        result = WriteFile(hFile, "\0\0\xFE\xFF", 4, &bytesWritten, nullptr);
-    if (!result || bytesWritten != 4)
-    {
-        CFormatMessageWrapper errMsg;
-        err = errMsg.c_str();
-        return false;
-    }
-    char* writeBuf = buf;
-    do
-    {
-        int     charStart = UTF8Helper::characterStart(writeBuf, static_cast<int>(min(WriteBlockSize, lengthDoc)));
-        int     wideLen   = MultiByteToWideChar(CP_UTF8, 0, writeBuf, charStart, writeWideBuf.get(), writeWideBufSize);
-
-        LPCWSTR pIn       = static_cast<LPCWSTR>(writeWideBuf.get());
-        UINT32* pOut      = reinterpret_cast<UINT32*>(writeWide32Buf.get());
-        int     nOutDWord = 0;
-        for (int nInWord = 0; nInWord < wideLen; nInWord++, nOutDWord++)
-        {
-            UINT32 zChar = pIn[nInWord];
-            if ((zChar & 0xfc00) == 0xd800) // lead surrogate
-            {
-                if (nInWord + 1 < wideLen && (pIn[nInWord + 1] & 0xfc00) == 0xdc00) // trail surrogate follows
-                    zChar = 0x10000 + ((zChar & 0x3ff) << 10) + (pIn[++nInWord] & 0x3ff);
-                else
-                    zChar = 0xfffd; // ? mark
-            }
-            else if ((zChar & 0xfc00) == 0xdc00) // trail surrogate without lead
-                zChar = 0xfffd;                  // ? mark
-            pOut[nOutDWord] = zChar;
-        }
-
-        if (encoding == 12001)
-        {
-            UINT64* p64     = reinterpret_cast<UINT64*>(writeWide32Buf.get());
-            int     nQWords = wideLen / 2;
-            for (int nQWord = 0; nQWord < nQWords; nQWord++)
-                p64[nQWord] = DwordSwapBytes(p64[nQWord]);
-
-            UINT32* p32     = reinterpret_cast<UINT32*>(p64);
-            int     nDWords = wideLen;
-            for (int nDword = nQWords * 2; nDword < nDWords; nDword++)
-                p32[nDword] = DwordSwapBytes(p32[nDword]);
-        }
-        if (!WriteFile(hFile, writeWide32Buf.get(), wideLen * 4, &bytesWritten, nullptr) || wideLen != static_cast<int>(bytesWritten / 4))
-        {
-            CFormatMessageWrapper errMsg;
-            err = errMsg.c_str();
-            return false;
-        }
-        writeBuf += charStart;
-        lengthDoc -= charStart;
-    } while (lengthDoc > 0);
-    return true;
-}
-
-static bool SaveAsUtf8(const CDocument& doc, char* buf, size_t lengthDoc, CAutoFile& hFile, std::wstring& err)
-{
-    // UTF8: save the buffer as it is
-    DWORD bytesWritten = 0;
-    auto  hasBOM       = doc.m_bHasBOM;
-    if (doc.m_encodingSaving != -1)
-        hasBOM = doc.m_bHasBOMSaving;
-
-    if (hasBOM)
-    {
-        if (!WriteFile(hFile, "\xEF\xBB\xBF", 3, &bytesWritten, nullptr) || bytesWritten != 3)
-        {
-            CFormatMessageWrapper errMsg;
-            err = errMsg.c_str();
-            return false;
-        }
-    }
-    do
-    {
-        DWORD writeLen = static_cast<DWORD>(min(WriteBlockSize, lengthDoc));
-        if (!WriteFile(hFile, buf, writeLen, &bytesWritten, nullptr))
-        {
-            CFormatMessageWrapper errMsg;
-            err = errMsg.c_str();
-            return false;
-        }
-        lengthDoc -= writeLen;
-        buf += writeLen;
-    } while (lengthDoc > 0);
-    return true;
-}
-
-static bool SaveAsOther(const CDocument& doc, char* buf, size_t lengthDoc, CAutoFile& hFile, std::wstring& err)
-{
-    constexpr int wideBufSize  = WriteBlockSize * 2;
-    auto          wideBuf      = std::make_unique<wchar_t[]>(wideBufSize);
-    constexpr int charBufSize  = wideBufSize * 2;
-    auto          charBuf      = std::make_unique<char[]>(charBufSize);
-    // first convert to wide char, then to the requested codepage
-    DWORD         bytesWritten = 0;
-    auto          encoding     = doc.m_encoding;
-    if (doc.m_encodingSaving != -1)
-        encoding = doc.m_encodingSaving;
-
-    char* writeBuf = buf;
-    do
-    {
-        int  charStart       = UTF8Helper::characterStart(writeBuf, static_cast<int>(min(WriteBlockSize, lengthDoc)));
-        int  wideLen         = MultiByteToWideChar(CP_UTF8, 0, writeBuf, charStart, wideBuf.get(), wideBufSize);
-        BOOL usedDefaultChar = FALSE;
-        int  charLen         = WideCharToMultiByte(encoding < 0 ? CP_ACP : encoding, 0, wideBuf.get(), wideLen, charBuf.get(), charBufSize, nullptr, &usedDefaultChar);
-        if (usedDefaultChar && doc.m_encodingSaving == -1)
-        {
-            // stream could not be properly converted to ANSI, write it 'as is'
-            if (!WriteFile(hFile, writeBuf, charStart, &bytesWritten, nullptr) || charStart != static_cast<int>(bytesWritten))
-            {
-                CFormatMessageWrapper errMsg;
-                err = errMsg.c_str();
-                return false;
-            }
-        }
-        else
-        {
-            if (!WriteFile(hFile, charBuf.get(), charLen, &bytesWritten, nullptr) || charLen != static_cast<int>(bytesWritten))
-            {
-                CFormatMessageWrapper errMsg;
-                err = errMsg.c_str();
-                return false;
-            }
-        }
-        writeBuf += charStart;
-        lengthDoc -= charStart;
-    } while (lengthDoc > 0);
-    return true;
-}
-
-bool CDocumentManager::SaveDoc(HWND hWnd, const std::wstring& path, const CDocument& doc) const
-{
-    if (path.empty())
-        return false;
-    CAutoFile hFile = CreateFile(path.c_str(), GENERIC_WRITE, FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (!hFile.IsValid())
-    {
-        CFormatMessageWrapper errMsg;
-        ShowFileSaveError(hWnd, path, errMsg);
-        return false;
-    }
-
-    m_scratchScintilla.Scintilla().SetDocPointer(doc.m_document);
-    size_t       lengthDoc = m_scratchScintilla.Scintilla().Length();
-    // get characters directly from Scintilla buffer
-    char*        buf       = static_cast<char*>(m_scratchScintilla.Scintilla().CharacterPointer());
-    bool         ok        = false;
-    std::wstring err;
-    auto         encoding = doc.m_encoding;
-    if (doc.m_encodingSaving != -1)
-        encoding = doc.m_encodingSaving;
-
-    switch (encoding)
-    {
-        case CP_UTF8:
-        case -1:
-            ok = SaveAsUtf8(doc, buf, lengthDoc, hFile, err);
-            break;
-        case 1200: // UTF16_LE
-        case 1201: // UTF16_BE
-            ok = SaveAsUtf16(doc, buf, lengthDoc, hFile, err);
-            break;
-        case 12000: // UTF32_LE
-        case 12001: // UTF32_BE
-            ok = SaveAsUtf32(doc, buf, lengthDoc, hFile, err);
-            break;
-        default:
-            ok = SaveAsOther(doc, buf, lengthDoc, hFile, err);
-            break;
-    }
-    if (!ok)
-        ShowFileSaveError(hWnd, path, err.c_str());
-    return true;
+    auto& sci = m_scratchScintilla.Scintilla();
+    sci.SetDocPointer(doc.m_document);
+    OnOutOfScope(sci.SetDocPointer(nullptr));
+    const auto length = sci.Length();
+    const auto* data = static_cast<const char*>(sci.CharacterPointer());
+    if (!data || length < 0) return ERROR_NOT_ENOUGH_MEMORY;
+    const bool convert = doc.m_encodingSaving != -1;
+    return WindowsFile::Replace(path, [&](HANDLE output) {
+        return WindowsEncoding::Encode(output, {data, static_cast<size_t>(length)},
+                                       convert ? doc.m_encodingSaving : doc.m_encoding,
+                                       convert ? doc.m_bHasBOMSaving : doc.m_bHasBOM, WriteBlockSize);
+    }, expected);
 }
 
 bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) const
 {
     bTabMoved = false;
-    if (doc.m_path.empty())
-        return false;
-    DWORD     attributes = INVALID_FILE_ATTRIBUTES;
-    DWORD     err        = 0;
-    // when opening files, always 'share' as much as possible to reduce problems with virus scanners
-    CAutoFile hFile      = CreateFile(doc.m_path.c_str(), GENERIC_WRITE, FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (!hFile.IsValid())
-        err = GetLastError();
-    // If the file can't be created, check if the file attributes are the reason we can't open
-    // the file for writing. If so, remove the offending ones, we'll re-apply them later.
-    // If we can't get the attributes or they aren't the ones we thought were causing the
-    // problem or we can't remove them; fall through and go with our original error.
-    if (!hFile.IsValid() && err == ERROR_ACCESS_DENIED)
+    if (doc.m_path.empty()) return false;
+    const auto stamp = doc.m_lastWriteTime;
+    DWORD error = WriteDocument(doc.m_path, doc, &stamp);
+    if ((error == ERROR_ACCESS_DENIED || error == ERROR_WRITE_PROTECT) && !SysInfo::Instance().IsElevated())
     {
-        DWORD undesiredAttributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM;
-        attributes                = GetFileAttributes(doc.m_path.c_str());
-        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & undesiredAttributes) != 0)
+        const auto temp = CTempFiles::Instance().GetTempFilePath(true);
+        OnOutOfScope(DeleteFileW(temp.c_str()));
+        error = WriteDocument(temp, doc, nullptr);
+        if (!error)
         {
-            DWORD desiredAttributes = attributes & ~undesiredAttributes;
-            if (SetFileAttributes(doc.m_path.c_str(), desiredAttributes))
-            {
-                hFile = CreateFile(doc.m_path.c_str(), GENERIC_WRITE, FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            }
+            const auto command = CStringUtils::Format(L"/elevate /savepath:\"%s\" /path:\"%s\" /stamp:%lu-%lu",
+                                                       doc.m_path.c_str(), temp.c_str(), stamp.dwHighDateTime, stamp.dwLowDateTime);
+            error = RunSelfElevated(hWnd, command, true);
         }
     }
-    if (!hFile.IsValid())
+    if (error)
     {
-        CFormatMessageWrapper errMsg(err);
-        if (((err == ERROR_ACCESS_DENIED) || (err == ERROR_WRITE_PROTECT)) && (!SysInfo::Instance().IsElevated()))
-        {
-            std::wstring tempPath = CTempFiles::Instance().GetTempFilePath(true);
-
-            if (SaveDoc(hWnd, tempPath, doc))
-            {
-                std::wstring cmdline        = CStringUtils::Format(L"/elevate /savepath:\"%s\" /path:\"%s\"", doc.m_path.c_str(), tempPath.c_str());
-                DWORD        elevationError = RunSelfElevated(hWnd, cmdline, true);
-                // We don't know if saving worked or not.
-                // So return false since this instance didn't do the saving.
-                if (elevationError == 0)
-                {
-                    for (int i = 0; i < 20; ++i)
-                    {
-                        Sleep(100);
-                        if (!PathFileExists(tempPath.c_str()))
-                        {
-                            bTabMoved = true;
-                            return true;
-                        }
-                    }
-                    return false; // Temp path "belongs" to other instance.
-                }
-                if (elevationError != ERROR_CANCELLED)
-                {
-                    // Can't elevate. Explain the error,
-                    // don't refer to the temp path, that would be confusing.
-                    CFormatMessageWrapper errMsgElev(elevationError);
-                    ShowFileSaveError(hWnd, doc.m_path, errMsgElev);
-                }
-            }
-        }
-        ShowFileSaveError(hWnd, doc.m_path, errMsg);
+        CFormatMessageWrapper message(error);
+        ShowFileSaveError(hWnd, doc.m_path, message);
         return false;
     }
-    hFile.CloseHandle();
-    if (SaveDoc(hWnd, doc.m_path, doc))
+    auto& sci = m_scratchScintilla.Scintilla();
+    sci.SetDocPointer(doc.m_document);
+    sci.SetSavePoint();
+    m_scratchScintilla.EnableChangeHistory();
+    sci.SetDocPointer(nullptr);
+    if (doc.m_encodingSaving != -1)
     {
-        m_scratchScintilla.Scintilla().SetSavePoint();
-        m_scratchScintilla.EnableChangeHistory();
-        m_scratchScintilla.Scintilla().SetDocPointer(nullptr);
-        if (doc.m_encodingSaving != -1)
-        {
-            doc.m_encoding       = doc.m_encodingSaving;
-            doc.m_encodingSaving = -1;
-            doc.m_bHasBOM        = doc.m_bHasBOMSaving;
-            doc.m_bHasBOMSaving  = false;
-        }
-    }
-    if (attributes != INVALID_FILE_ATTRIBUTES)
-    {
-        // reset the file attributes after saving
-        SetFileAttributes(doc.m_path.c_str(), attributes);
+        doc.m_encoding = doc.m_encodingSaving;
+        doc.m_encodingSaving = -1;
+        doc.m_bHasBOM = doc.m_bHasBOMSaving;
+        doc.m_bHasBOMSaving = false;
     }
     return true;
 }
 
 bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, const std::wstring& path) const
 {
-    return SaveDoc(hWnd, path, doc);
+    const DWORD error = WriteDocument(path, doc, nullptr);
+    if (!error) return true;
+    CFormatMessageWrapper message(error);
+    ShowFileSaveError(hWnd, path, message);
+    return false;
 }
 
 bool CDocumentManager::UpdateFileTime(CDocument& doc, bool bIncludeReadonly)
@@ -1110,6 +613,7 @@ bool CDocumentManager::UpdateFileTime(CDocument& doc, bool bIncludeReadonly)
         return false;
 
     doc.m_lastWriteTime = fi.ftLastWriteTime;
+    doc.m_fileSize = (static_cast<unsigned long long>(fi.nFileSizeHigh) << 32) | fi.nFileSizeLow;
     if (bIncludeReadonly)
         doc.m_bIsReadonly = (fi.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)) != 0;
     return true;
@@ -1155,49 +659,27 @@ std::vector<char> CDocumentManager::ReadNewData(CDocument& doc)
     if (doc.m_fileSize >= fileSize)
         return outVec;
     auto newDataLength = fileSize - doc.m_fileSize;
-    outVec.reserve(newDataLength);
-
+    constexpr auto maxTailRead = 8ULL * 1024 * 1024;
+    newDataLength = (std::min)(newDataLength, maxTailRead);
     LARGE_INTEGER li;
     li.QuadPart = doc.m_fileSize;
-    if (!SetFilePointerEx(hFile, li, nullptr, FILE_BEGIN))
-        return outVec;
-
-    DWORD lenData                 = 0;
-    int   incompleteMultiByteChar = 0;
-
-    do
+    if (!SetFilePointerEx(hFile, li, nullptr, FILE_BEGIN)) return {};
+    std::string text;
+    size_t carry = 0;
+    while (newDataLength)
     {
-        if (!ReadFile(hFile, m_data + incompleteMultiByteChar, ReadBlockSize - incompleteMultiByteChar, &lenData, nullptr))
-            lenData = 0;
-        else
-            lenData += incompleteMultiByteChar;
-        incompleteMultiByteChar = 0;
-
-        VectorLoader edit(outVec);
-        switch (doc.m_encoding)
-        {
-            case -1:
-            case CP_UTF8:
-                LoadSomeUtf8(edit, doc.m_bHasBOM, false, lenData, m_data, doc.m_format, doc.m_tabSpace);
-                break;
-            case 1200: // UTF16_LE
-                loadSomeUtf16Le(edit, doc.m_bHasBOM, false, lenData, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-            case 1201: // UTF16_BE
-                loadSomeUtf16Be(edit, doc.m_bHasBOM, false, lenData, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-            case 12001:                           // UTF32_BE
-                loadSomeUtf32Be(lenData, m_data); // Doesn't load, falls through to load.
-                [[fallthrough]];
-            case 12000: // UTF32_LE
-                loadSomeUtf32Le(edit, doc.m_bHasBOM, false, lenData, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-            default:
-                LoadSomeOther(edit, doc.m_encoding, lenData, incompleteMultiByteChar, m_data, m_charBuf.get(), m_charBufSize, m_wideBuf.get(), doc.m_format, doc.m_tabSpace);
-                break;
-        }
-
-    } while (lenData == ReadBlockSize);
+        const auto request = static_cast<DWORD>((std::min)(newDataLength, ReadBlockSize - static_cast<unsigned long long>(carry)));
+        DWORD count = 0;
+        if (!ReadFile(hFile, m_data + carry, request, &count, nullptr) || count != request)
+            return {};
+        newDataLength -= count;
+        const size_t total = count + carry;
+        if (!WindowsEncoding::Decode(doc.m_encoding, {m_data, total}, false, text, carry)) return {};
+        outVec.insert(outVec.end(), text.begin(), text.end());
+        if (carry) memmove(m_data, m_data + total - carry, carry);
+    }
+    fileSize = doc.m_fileSize + (std::min)(fileSize - doc.m_fileSize, maxTailRead) - carry;
+    doc.m_lastWriteTime = fi.ftLastWriteTime;
     doc.m_fileSize = fileSize;
     return outVec;
 }

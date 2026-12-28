@@ -167,7 +167,7 @@ HRESULT CCmdLanguage::IUICommandHandlerExecute(UI_EXECUTIONVERB verb, const PROP
                 // fetch list of remotely available languages
                 std::wstring tempFile = CTempFiles::Instance().GetTempFilePath(true);
 
-                std::wstring sLangURL = L"https://github.com/mandala-dev/RevPad/raw/v1.5/Languages/Languages.txt";
+                std::wstring sLangURL = L"https://github.com/blunderitis/RevPad/raw/v1.5/Languages/Languages.txt";
                 HRESULT      res      = URLDownloadToFile(nullptr, sLangURL.c_str(), tempFile.c_str(), 0, nullptr);
                 if (res == S_OK)
                 {
@@ -198,10 +198,11 @@ HRESULT CCmdLanguage::IUICommandHandlerExecute(UI_EXECUTIONVERB verb, const PROP
                 if (!gLanguages[selected].empty() && !CAppUtils::HasSameMajorVersion(langFile))
                 {
                     DeleteFile(langFile.c_str());
-                    std::wstring sLangURL = CStringUtils::Format(L"https://github.com/mandala-dev/RevPad/raw/v1.5/Languages/%s/RevPad_%s.lang", LANGPLAT, gLanguages[selected].c_str());
+                    std::wstring sLangURL = CStringUtils::Format(L"https://github.com/blunderitis/RevPad/raw/v1.5/Languages/%s/RevPad_%s.lang", LANGPLAT, gLanguages[selected].c_str());
                     HRESULT      res      = URLDownloadToFile(nullptr, sLangURL.c_str(), langFile.c_str(), 0, nullptr);
-                    if (FAILED(res))
+                    if (FAILED(res) || !CAppUtils::HasSameMajorVersion(langFile))
                     {
+                        if (SUCCEEDED(res)) res = E_FAIL;
                         ResString sLangLoadFailed(g_hRes, IDS_LANGUAGE_DOWNLOADFAILEDFILE);
                         MessageBox(GetHwnd(), sLangLoadFailed, L"RevPad", MB_ICONERROR);
                         return res;

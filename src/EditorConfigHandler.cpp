@@ -43,21 +43,19 @@ void CEditorConfigHandler::ApplySettingsForPath(const std::wstring& path, CScint
     if (path.empty())
         return;
     auto it = m_handles.find(path);
-    if (it == m_handles.end())
+    auto handle = editorconfig_handle_init();
+    if (!handle) return;
+    if (editorconfig_parse(CUnicodeUtils::StdGetUTF8(path).c_str(), handle) != 0)
     {
-        editorconfig_handle eh = editorconfig_handle_init();
-
-        if (editorconfig_parse(CUnicodeUtils::StdGetANSI(path).c_str(), eh) == 0)
-        {
-            EditorConfigData data{};
-            data.handle     = eh;
-            data.enabled    = true;
-            m_handles[path] = data;
-            it              = m_handles.find(path);
-        }
-        else
-            editorconfig_handle_destroy(eh);
+        editorconfig_handle_destroy(handle);
+        return;
     }
+    const bool enabled = it == m_handles.end() || it->second.enabled;
+    if (it != m_handles.end()) editorconfig_handle_destroy(it->second.handle);
+    auto& settings = m_handles[path];
+    settings.handle = handle;
+    settings.enabled = enabled;
+    it = m_handles.find(path);
     if (it != m_handles.end())
     {
         if (!it->second.enabled)

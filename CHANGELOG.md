@@ -2,10 +2,18 @@
 
 ## Unreleased
 
+- Fixed file saving and recovery on Windows, Linux and macOS. Failed writes leave the previous file intact, recovered drafts stay unsaved, and stale undo history is ignored.
+- Improved search and replace, syntax highlighting, comment toggling, printing, file following and handling of large inputs.
+- Fixed Git review progress, changed function ranges, checkpoint comparisons, conflict handling and navigation through build output.
+- Fixed Windows tab management, spell checking, language packs, custom styles, clipboard actions and plugin commands.
+
+- Updated online help, downloads and update links for the move to [blunderitis](https://github.com/blunderitis/RevPad).
+- F12 now finds Scheme record constructors, predicates, accessors and setters. When a tab is outside the active workspace, Scheme navigation and completion search the file’s own folder.
+
 ## v2.2
 
 - Evaluate Scheme expressions, selections and entire documents in a workspace console that remembers definitions. Inspect results at the caret, run programs in a fresh process and jump to source errors.
-- Install [Plague Scheme](https://github.com/mandala-dev/plague-scheme/releases/tag/editor-v1) on demand or select an existing compatible interpreter. Press F7 to generate C or Shift+F7 to run Scheme tests.
+- Install [Plague Scheme](https://github.com/blunderitis/plague-scheme/releases/tag/editor-v1) on demand or select an existing compatible interpreter. Press F7 to generate C or Shift+F7 to run Scheme tests.
 - Edit Scheme with automatic indentation, colored delimiters, structural selection, project completion, argument hints and library navigation.
 - Review changed Scheme definitions, macros, libraries and exports. Signature Changes lists potential callers of changed and removed names.
 - Open a changed image in Git Changes to compare the original on the left with the working or staged image on the right. The comparison respects the selected revision or checkpoint. Press Esc or click the window’s close button to dismiss it.
@@ -13,7 +21,7 @@
 
 The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
 
-Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.2 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v2.2/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v2.2/tools/BuildLinuxReviewEngine.sh).
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.2 builds it with the [Windows build script](https://github.com/blunderitis/RevPad/blob/v2.2/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/blunderitis/RevPad/blob/v2.2/tools/BuildLinuxReviewEngine.sh).
 
 ## v2.1
 
@@ -24,11 +32,11 @@ Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-op
 
 The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
 
-Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.1 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v2.1/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v2.1/tools/BuildLinuxReviewEngine.sh).
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.1 builds it with the [Windows build script](https://github.com/blunderitis/RevPad/blob/v2.1/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/blunderitis/RevPad/blob/v2.1/tools/BuildLinuxReviewEngine.sh).
 
 ## v2.0
 
-- Press F1 or choose Online Help in the command palette to open the [RevPad user guide](https://mandala-dev.github.io/revpad/docs/) in your default browser. The Windows ribbon’s help button and the Mac Help menu open the same guide.
+- Press F1 or choose Online Help in the command palette to open the [RevPad user guide](https://blunderitis.github.io/revpad/docs/) in your default browser. The Windows ribbon’s help button and the Mac Help menu open the same guide.
 - Select a Git comparison from Review Tools, including staged changes, the previous commit, a branch point with main, a commit or ref, and a local checkpoint that survives commits.
 - Track review progress per workspace, mark files reviewed and advance, and hide reviewed files. Files that change again return to the review list.
 - Compare C/C++, Rust, and Go function signatures side by side with Alt+Shift+F8, including declarations split across lines. Search for a type or function name on either side of the selected Git comparison.
@@ -42,7 +50,7 @@ Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-op
 - Fixed the Close button on the Windows setup completion screen and the missing RevPad icon in the Start menu.
 - Use the transparent Git graph and red check mark for the RevPad app, installer, file associations and review windows.
 
-Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.0 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v2.0/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v2.0/tools/BuildLinuxReviewEngine.sh).
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.0 builds it with the [Windows build script](https://github.com/blunderitis/RevPad/blob/v2.0/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/blunderitis/RevPad/blob/v2.0/tools/BuildLinuxReviewEngine.sh).
 
 ## v1.9
 
@@ -56,7 +64,7 @@ Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-op
 - Windows handles repeated and nonconsecutive snippet fields and skips incomplete placeholders. You can close the plugin manager while the plugin list downloads.
 - RevPad checks saved undo and redo positions before restoring them and ignores corrupt history. Tab and indent widths outside 1–32 are ignored.
 
-Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v1.9 builds it with the [Windows build script](https://github.com/mandala-dev/RevPad/blob/v1.9/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/mandala-dev/RevPad/blob/v1.9/tools/BuildLinuxReviewEngine.sh).
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v1.9 builds it with the [Windows build script](https://github.com/blunderitis/RevPad/blob/v1.9/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/blunderitis/RevPad/blob/v1.9/tools/BuildLinuxReviewEngine.sh).
 
 ## v1.8
 
@@ -87,7 +95,7 @@ Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-op
 
 - On Linux and macOS, Open Folder is the second Main ribbon button. The Git Changes view groups changed files by relative folder. Switch to All Files at the top to browse the entire workspace. Drag the highlighted divider to resize the pane.
 
-Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). [RevPad v1.8 build script](https://github.com/mandala-dev/RevPad/blob/v1.8/tools/BuildReview.ps1)
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). [RevPad v1.8 build script](https://github.com/blunderitis/RevPad/blob/v1.8/tools/BuildReview.ps1)
 
 ## v1.7
 
@@ -292,7 +300,7 @@ Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-op
 
 - Added a Linux GTK 3 editor preview with file opening and Undo and Redo ribbon actions and shortcuts.
 
-The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source used in v1.7](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045) ? [RevPad v1.7 build script](https://github.com/mandala-dev/RevPad/blob/v1.7/tools/BuildReview.ps1)
+The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source used in v1.7](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045) ? [RevPad v1.7 build script](https://github.com/blunderitis/RevPad/blob/v1.7/tools/BuildReview.ps1)
 
 ## v1.6
 
@@ -300,7 +308,7 @@ The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source use
 
 - Recover unsaved edits in untitled and named tabs. RevPad snapshots changes every five seconds and, by default, on exit. If the original file changed on disk or disappeared, the draft opens separately so you can compare or save it.
 
-The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source used in v1.6](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045) ? [RevPad v1.6 build script](https://github.com/mandala-dev/RevPad/blob/v1.6/tools/BuildReview.ps1)
+The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source used in v1.6](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045) ? [RevPad v1.6 build script](https://github.com/blunderitis/RevPad/blob/v1.6/tools/BuildReview.ps1)
 
 ## v1.5
 
@@ -311,7 +319,7 @@ FastPad is now **RevPad**. The new name reflects its focus on reviewing C/C++ ch
 - In a Git workspace, the initial view shows findings that overlap changes against HEAD, including new files. Select **Show all findings** to see the rest of the workspace.
 - The review window uses native C++ and Win32 controls, with distinct text colors for enabled and disabled actions in the dark theme.
 
-The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source used in v1.5](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045) ? [RevPad v1.5 build script](https://github.com/mandala-dev/RevPad/blob/v1.5/tools/BuildReview.ps1)
+The downloads include Cppcheck 2.22.0 by the Cppcheck team. [Cppcheck source used in v1.5](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045) ? [RevPad v1.5 build script](https://github.com/blunderitis/RevPad/blob/v1.5/tools/BuildReview.ps1)
 
 ## v1.4
 

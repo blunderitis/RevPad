@@ -117,7 +117,7 @@ msgid "<"
 msgstr ""
 
 #. Resource IDs: (133)
-msgid "<a href=\"https://github.com/mandala-dev/RevPad/releases\">Full details about this update</a>"
+msgid "<a href=\"https://github.com/blunderitis/RevPad/releases\">Full details about this update</a>"
 msgstr ""
 
 #. Resource IDs: (1135)

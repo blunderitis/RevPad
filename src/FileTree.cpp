@@ -624,7 +624,9 @@ void CFileTree::ApplyListing(std::unique_ptr<FileTreeData> pData, bool expanding
                 expandPath = CPathUtils::GetParentDirectory(expandPath);
                 hItem      = GetItemForPath(expandPath);
             }
-            if (hItem)
+            // Refresh only when descending to a different directory.
+            // A hidden child or junction cannot appear on the next identical scan.
+            if (hItem && hItem != root)
                 Refresh(hItem);
         }
     }

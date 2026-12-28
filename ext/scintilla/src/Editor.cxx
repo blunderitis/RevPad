@@ -1787,24 +1787,27 @@ void Editor::LinesSplit(int pixelWidth) {
 			pixelWidth = static_cast<int>(rcText.Width());
 		}
 		const Sci::Line lineStart = pdoc->SciLineFromPosition(targetRange.start.Position());
-		Sci::Line lineEnd = pdoc->SciLineFromPosition(targetRange.end.Position());
+		const Sci::Line lineEnd = pdoc->SciLineFromPosition(targetRange.end.Position());
 		const std::string_view eol = pdoc->EOLString();
 		UndoGroup ug(pdoc);
-		for (Sci::Line line = lineStart; line <= lineEnd; line++) {
+		// Process each original line once. Inserted line breaks must not become new targets.
+		for (Sci::Line line = lineEnd; line >= lineStart; --line) {
 			AutoSurface surface(this);
 			std::shared_ptr<LineLayout> ll = view.RetrieveLineLayout(line, *this);
 			if (surface && ll) {
 				const Sci::Position posLineStart = pdoc->LineStart(line);
+				const Sci::Position textLength = pdoc->LineEnd(line) - posLineStart;
 				view.LayoutLine(*this, surface, vs, ll.get(), pixelWidth);
 				Sci::Position lengthInsertedTotal = 0;
 				for (int subLine = 1; subLine < ll->lines; subLine++) {
+					if (ll->LineStart(subLine) >= textLength)
+						break;
 					const Sci::Position lengthInserted = pdoc->InsertString(
 						posLineStart + lengthInsertedTotal + ll->LineStart(subLine), eol);
 					targetRange.end.Add(lengthInserted);
 					lengthInsertedTotal += lengthInserted;
 				}
 			}
-			lineEnd = pdoc->SciLineFromPosition(targetRange.end.Position());
 		}
 	}
 }
