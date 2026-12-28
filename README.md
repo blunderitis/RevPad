@@ -17,7 +17,7 @@ RevPad is a lightweight editor for editing and reviewing **C, C++, Rust, Go, and
 
 RevPad reopens your saved tabs on startup by default. To turn this off, clear **Reopen Saved Tabs on Startup** in Preferences. Unsaved draft recovery is separate.
 
-See the [review guide](https://blunderitis.github.io/revpad/docs/) for a walkthrough and the [v2.2 changelog](CHANGELOG.md#v22) for the full list of changes.
+See the [review guide](https://blunderitis.github.io/revpad/docs/) for a walkthrough and the [v2.3 changelog](CHANGELOG.md#v23) for the full list of changes.
 
 ![RevPad stepping through a Git diff, previewing a C++ definition, and exploring header dependencies](RevPad-review.gif)
 

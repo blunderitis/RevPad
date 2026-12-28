@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v2.3
+
 - Windows offers to save as UTF-8 when a legacy encoding cannot represent the text. Declining leaves the file untouched.
 - Plain ASCII files open as UTF-8 by default on Windows. The preference for the local code page still applies when selected. Encoding detection continues past an ASCII-only first block.
 - Windows now reads EditorConfig files in Unicode paths and honors `charset = utf-8-bom`.
@@ -21,6 +23,12 @@
 - Fixed Windows tab management, spell checking, language packs, custom styles, clipboard actions and plugin commands.
 - Updated online help, downloads and update links for the move to [blunderitis](https://github.com/blunderitis/RevPad).
 - F12 now finds Scheme record constructors, predicates, accessors and setters. When a tab is outside the active workspace, Scheme navigation and completion search the file’s own folder.
+
+Thanks to [Zach Struck](https://github.com/zachstruck) for the navigation, encoding, EditorConfig, syntax highlighting and testing improvements.
+
+The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
+
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.3 builds it with the [Windows build script](https://github.com/blunderitis/RevPad/blob/v2.3/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/blunderitis/RevPad/blob/v2.3/tools/BuildLinuxReviewEngine.sh).
 
 ## v2.2
 

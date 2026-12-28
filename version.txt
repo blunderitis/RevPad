@@ -1,7 +1,7 @@
-2.2.0.0
-https://github.com/blunderitis/RevPad/releases/download/v2.2/RevPad-2.2-x64.msi
-RevPad-2.2-x64.msi
-https://github.com/blunderitis/RevPad/releases/download/v2.2/RevPad-2.2-x86.msi
-RevPad-2.2-x86.msi
-https://github.com/blunderitis/RevPad/releases/download/v2.2/RevPad-2.2-arm64.msi
-RevPad-2.2-arm64.msi
+2.3.0.0
+https://github.com/blunderitis/RevPad/releases/download/v2.3/RevPad-2.3-x64.msi
+RevPad-2.3-x64.msi
+https://github.com/blunderitis/RevPad/releases/download/v2.3/RevPad-2.3-x86.msi
+RevPad-2.3-x86.msi
+https://github.com/blunderitis/RevPad/releases/download/v2.3/RevPad-2.3-arm64.msi
+RevPad-2.3-arm64.msi
