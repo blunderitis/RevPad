@@ -739,7 +739,8 @@ bool CMainWindow::CloseTab(int closingTabIndex, bool force /* = false */, bool q
         EnsureAtLeastOneTab();
         return true;
     }
-    if (nextTabIndex >= 0)
+    // When quitting, the remaining tabs are about to close too, so don't load them into the editor.
+    if (nextTabIndex >= 0 && !quitting)
         m_tabBar.SelectChange(nextTabIndex);
     return true;
 }
@@ -791,13 +792,15 @@ bool CMainWindow::CloseAllTabs(bool quitting)
         SetProgress(count++, total);
         if (m_tabBar.GetItemCount() == 0)
             break;
-        const bool discarded = discard.contains(m_tabBar.GetCurrentTabId());
-        if (discarded)
+        // When quitting, no tab gets activated in between, so close from the end.
+        const int  closingIndex = quitting ? m_tabBar.GetItemCount() - 1 : m_tabBar.GetCurrentTabIndex();
+        const auto closingId    = m_tabBar.GetIDFromIndex(closingIndex);
+        if (discard.contains(closingId))
         {
-            auto& doc = m_docManager.GetModDocumentFromID(m_tabBar.GetCurrentTabId());
+            auto& doc = m_docManager.GetModDocumentFromID(closingId);
             doc.m_bIsDirty = doc.m_bNeedsSaving = false;
         }
-        if (!CloseTab(m_tabBar.GetCurrentTabIndex(), quitting, quitting))
+        if (!CloseTab(closingIndex, quitting, quitting))
             return false;
         if (!quitting && m_tabBar.GetItemCount() == 1 &&
             m_editor.Scintilla().TextLength() == 0 &&

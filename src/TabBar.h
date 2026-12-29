@@ -105,6 +105,8 @@ public:
     DocID            GetCurrentTabId() const;
     void             SetCurrentTabId(DocID id);
     void             DeleteItemAt(int index);
+    /// Turns redrawing off while many tabs are added or removed.
+    void             SetRedraw(bool redraw);
     DocID            GetIDFromIndex(int index) const;
     int              GetIndexFromID(DocID id) const;
     void             DeleteAllItems();
@@ -128,9 +130,11 @@ protected:
     bool                    IsPointInParentZone(POINT screenPoint) const;
     void                    NotifyTabDelete(int tab);
     bool                    IsSpinVisible() const;
+    void                    ScrollBackToFill() const;
 
 private:
     int                              m_nItems;
+    bool                             m_redraw = true;
     bool                             m_bHasImgList;
     HFONT                            m_hFont;
     HFONT                            m_hBoldFont;

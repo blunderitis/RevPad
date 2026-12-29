@@ -483,6 +483,8 @@ void CMainWindow::BlockAllUIUpdates(bool block)
             // Which for a main window means that the taskbar representation gets drawn empty.
             for (auto window : windows)
                 SendMessage(window, WM_SETREDRAW, FALSE, 0);
+            // The tab bar redraws itself for every tab added or removed, which gets slow with many tabs.
+            m_tabBar.SetRedraw(false);
         }
         FileTreeBlockRefresh(block);
         ++m_blockCount;
@@ -496,6 +498,7 @@ void CMainWindow::BlockAllUIUpdates(bool block)
             // unblock
             for (auto window : windows)
                 SendMessage(window, WM_SETREDRAW, TRUE, 0);
+            m_tabBar.SetRedraw(true);
             SendMessage(*this, WM_SETREDRAW, TRUE, 0);
             // force a redraw
             RedrawWindow(*this, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_INTERNALPAINT | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -514,6 +517,8 @@ int CMainWindow::UnblockUI()
     if (m_blockCount > 0)
     {
         m_blockCount = 0;
+        // Prompts refer to the active tab, so show the tab bar behind them.
+        m_tabBar.SetRedraw(true);
         SendMessage(*this, WM_SETREDRAW, TRUE, 0);
         RedrawWindow(*this, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_INTERNALPAINT | RDW_ALLCHILDREN | RDW_UPDATENOW);
     }
@@ -525,6 +530,7 @@ void CMainWindow::ReBlockUI(int blockCount)
     if (blockCount)
     {
         m_blockCount = blockCount;
+        m_tabBar.SetRedraw(false);
         SendMessage(*this, WM_SETREDRAW, FALSE, 0);
     }
 }

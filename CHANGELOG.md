@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Folder search on Windows no longer reads settings while the rest of RevPad may be changing them.
+- Opening, closing and quitting with many tabs is much faster on Windows.
 
 ## v2.3
 

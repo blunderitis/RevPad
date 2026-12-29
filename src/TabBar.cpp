@@ -316,7 +316,8 @@ void CTabBar::DeleteItemAt(int index)
         m_currentHoverTabItem = -1;
     // prevent invisible tabs. If last visible tab is removed, other tabs are put in view but not redrawn
     // Therefore, scroll until the last tab is at the very right
-    if (m_nItems > 1)
+    // While redrawing is off, SetRedraw() does that once at the end.
+    if (m_nItems > 1 && m_redraw)
     {
         RECT itemRect{};
         TabCtrl_GetItemRect(*this, m_nItems - 1, &itemRect);
@@ -342,6 +343,42 @@ void CTabBar::DeleteItemAt(int index)
         } while (itemRect.right < tabRect.right - (itemRect.right - itemRect.left));
     }
     InvalidateRect(*this, nullptr, FALSE);
+}
+
+void CTabBar::SetRedraw(bool redraw)
+{
+    m_redraw = redraw;
+    ::SendMessage(*this, WM_SETREDRAW, redraw, 0);
+    // Tabs added or removed in the meantime can leave the tab bar scrolled too far.
+    if (redraw)
+        ScrollBackToFill();
+}
+
+void CTabBar::ScrollBackToFill() const
+{
+    if (m_nItems < 2)
+        return;
+    RECT rc{};
+    GetClientRect(*this, &rc);
+    auto width = rc.right - CDPIAware::Instance().Scale(*this, 2);
+    if (IsSpinVisible())
+    {
+        GetWindowRect(m_spin, &rc);
+        MapWindowPoints(nullptr, *this, reinterpret_cast<LPPOINT>(&rc), 2);
+        width = rc.left - CDPIAware::Instance().Scale(*this, 2);
+    }
+    // Find the first tab from which all the following ones fit.
+    int first = m_nItems - 1;
+    TabCtrl_GetItemRect(*this, first, &rc);
+    const auto lastRight = rc.right;
+    while (first > 0 && TabCtrl_GetItemRect(*this, first - 1, &rc) && lastRight - rc.left <= width)
+        --first;
+
+    TC_HITTESTINFO hti{};
+    hti.pt             = {14, 14}; // arbitrary value: just inside the first visible tab
+    const int oldFirst = TabCtrl_HitTest(*this, &hti);
+    if (oldFirst < 0 || oldFirst > first)
+        ::SendMessage(*this, WM_HSCROLL, MAKEWPARAM(SB_THUMBPOSITION, first), 0);
 }
 
 int CTabBar::GetCurrentTabIndex() const
