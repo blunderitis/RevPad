@@ -1423,10 +1423,11 @@ void CFindReplaceDlg::DoSearchAll(int id)
         m_searchError.clear();
         try
         {
-            m_searchThread = std::thread([this, id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind] {
+            m_searchThread = std::thread([this, id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind,
+                                          loadSettings = LoadSettings::Read()] {
                 try
                 {
-                    SearchThread(id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind);
+                    SearchThread(id, searchFolder, searchFor, searchFlags, exSearchFlags, filesToFind, loadSettings);
                 }
                 catch (const std::exception& error)
                 {

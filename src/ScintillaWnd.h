@@ -145,6 +145,7 @@ public:
     sptr_t                    GetCurrentLineNumber() const;
     void                      VisibleLinesChanged() { m_docScroll.VisibleLinesChanged(); }
     void                      EnableChangeHistory() const;
+    void                      EnableChangeHistory(bool enable) const;
     static bool               IsXMLWhitespace(int ch) { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'; }
 
     LRESULT CALLBACK          HandleScrollbarCustomDraw(WPARAM wParam, NMCSBCUSTOMDRAW* pCustomDraw);
