@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Folder search on Windows no longer reads settings while the rest of RevPad may be changing them.
+
 ## v2.3
 
 - Windows offers to save as UTF-8 when a legacy encoding cannot represent the text. Declining leaves the file untouched.

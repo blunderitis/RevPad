@@ -272,6 +272,15 @@ void SetEOLType(const CScintillaWnd& edit, const CDocument& doc)
 }
 } // namespace
 
+LoadSettings LoadSettings::Read()
+{
+    const auto& settings = CIniSettings::Instance();
+    return {settings.GetInt64(L"Defaults", L"encodingutf8overansi", 1) != 0,
+            settings.GetInt64(L"Defaults", L"useCED", 1) != 0,
+            settings.GetInt64(L"Defaults", L"ignoreUnreliableEncDetection", 0) != 0,
+            settings.GetInt64(L"View", L"changeHistory", 1) != 0};
+}
+
 CDocumentManager::CDocumentManager()
     : m_scratchScintilla(g_hRes)
     , m_data{}
@@ -326,7 +335,8 @@ void CDocumentManager::AddDocumentAtEnd(const CDocument& doc, DocID id)
     m_documents[id] = doc;
 }
 
-CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int encoding, bool createIfMissing)
+CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int encoding, bool createIfMissing,
+                                     const LoadSettings& settings)
 {
     CDocument doc;
     doc.m_format    = EOLFormat::Unknown_Format;
@@ -418,9 +428,6 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
     DWORD lenFile                 = 0;
     size_t carry = 0;
     bool  bFirst                  = true;
-    bool  preferUtf8              = CIniSettings::Instance().GetInt64(L"Defaults", L"encodingutf8overansi", 1) != 0;
-    bool  useCed                  = CIniSettings::Instance().GetInt64(L"Defaults", L"useCED", 1) != 0;
-    bool  ignoreUnreliable        = CIniSettings::Instance().GetInt64(L"Defaults", L"ignoreUnreliableEncDetection", 0) != 0;
     bool encodingSet = encoding != -1;
     do
     {
@@ -447,13 +454,13 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
                 [](unsigned char ch) { return ch < 0x80; });
             encodingSet = !ascii;
             if (ascii)
-                encoding = preferUtf8 ? CP_UTF8 : static_cast<int>(GetACP());
+                encoding = settings.preferUtf8 ? CP_UTF8 : static_cast<int>(GetACP());
             else if (inconclusive && ((remaining && missing) ||
                      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, m_data, static_cast<int>(lenFile), nullptr, 0)))
                 encoding = CP_UTF8; // Split character or a short final block after an ASCII prefix.
             else if (encoding == CP_ACP)
             {
-                if (useCed)
+                if (settings.detectEncoding)
                 {
                     int  bytesConsumed = 0;
                     bool isReliable    = false;
@@ -466,7 +473,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
                                                                        &bytesConsumed,
                                                                        &isReliable);
                     auto charset       = MimeEncodingName(enc);
-                    if (isReliable || !ignoreUnreliable)
+                    if (isReliable || !settings.ignoreUnreliable)
                     {
                         Microsoft::WRL::ComPtr<IMultiLanguage> ml;
                         if (SUCCEEDED(CoCreateInstance(CLSID_CMultiLanguage, nullptr,
@@ -525,7 +532,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
     m_scratchScintilla.Scintilla().SetUndoCollection(true);
     m_scratchScintilla.Scintilla().EmptyUndoBuffer();
     m_scratchScintilla.Scintilla().SetSavePoint();
-    m_scratchScintilla.EnableChangeHistory();
+    m_scratchScintilla.EnableChangeHistory(settings.changeHistory);
     SetEOLType(m_scratchScintilla, doc);
     if (ro || doc.m_bIsReadonly || doc.m_bIsWriteProtected)
         m_scratchScintilla.Scintilla().SetReadOnly(true);

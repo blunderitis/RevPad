@@ -19,6 +19,7 @@
 #include "ICommand.h"
 #include "RevPadUI.h"
 #include "DlgResizer.h"
+#include "DocumentManager.h"
 #include "ScintillaWnd.h"
 #include "BPBaseDialog.h"
 #include "InfoRtfDialog.h"
@@ -119,7 +120,8 @@ protected:
                                             const std::string& sReplaceString, Scintilla::FindOption searchFlags) const;
 
     void                    SearchThread(int id, const std::wstring& searchPath, const std::string& searchFor,
-                                         Scintilla::FindOption flags, unsigned int exSearchFlags, const std::vector<std::wstring>& filesToFind);
+                                         Scintilla::FindOption flags, unsigned int exSearchFlags, const std::vector<std::wstring>& filesToFind,
+                                         const LoadSettings& loadSettings);
 
     void                    SortResults();
     void                    CheckRegex(bool flash);

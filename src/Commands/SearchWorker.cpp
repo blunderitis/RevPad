@@ -88,7 +88,7 @@ bool CFindReplaceDlg::IsExcludedFolder(const std::wstring& path) const
 
 void CFindReplaceDlg::SearchThread(int id, const std::wstring& searchPath, const std::string& searchFor,
                                    Scintilla::FindOption flags, unsigned int exSearchFlags,
-                                   const std::vector<std::wstring>& filesToFind)
+                                   const std::vector<std::wstring>& filesToFind, const LoadSettings& loadSettings)
 {
     const auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     OnOutOfScope(if (SUCCEEDED(initialized)) CoUninitialize(););
@@ -159,7 +159,7 @@ void CFindReplaceDlg::SearchThread(int id, const std::wstring& searchPath, const
 
         // TODO! Ideally we need a means to check for cancellation during load so that
         // BowPad doesn't appear hung while loading large files.
-        CDocument doc = manager->LoadFile(nullptr, path, -1, false);
+        CDocument doc = manager->LoadFile(nullptr, path, -1, false, loadSettings);
         // Don't crash if the document cannot be loaded. .e.g. if it is locked.
         if (doc.m_document != static_cast<Document>(nullptr))
         {

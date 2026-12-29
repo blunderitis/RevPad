@@ -1719,9 +1719,14 @@ sptr_t CScintillaWnd::GetCurrentLineNumber() const
 
 void CScintillaWnd::EnableChangeHistory() const
 {
+    EnableChangeHistory(CIniSettings::Instance().GetInt64(L"View", L"changeHistory", 1) != 0);
+}
+
+void CScintillaWnd::EnableChangeHistory(bool enable) const
+{
     Scintilla::ChangeHistoryOption historyOption = Scintilla::ChangeHistoryOption::Disabled;
     int                            width         = 0;
-    if (CIniSettings::Instance().GetInt64(L"View", L"changeHistory", 1) != 0)
+    if (enable)
     {
         historyOption = static_cast<Scintilla::ChangeHistoryOption>(static_cast<int>(Scintilla::ChangeHistoryOption::Enabled) |
                                                                     static_cast<int>(Scintilla::ChangeHistoryOption::Markers));

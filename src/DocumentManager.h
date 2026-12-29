@@ -79,6 +79,17 @@ struct hash<DocID>
 constexpr int ReadBlockSize  = 128 * 1024; // 128 kB
 constexpr int WriteBlockSize = 128 * 1024; // 128 kB
 
+// The settings store is not locked. Read these on the UI thread before loading files on another one.
+struct LoadSettings
+{
+    bool preferUtf8;
+    bool detectEncoding;
+    bool ignoreUnreliable;
+    bool changeHistory;
+
+    static LoadSettings Read();
+};
+
 class CDocumentManager
 {
 public:
@@ -95,7 +106,8 @@ public:
     const CDocument&  GetDocumentFromID(DocID id) const;
     CDocument&        GetModDocumentFromID(DocID id);
 
-    CDocument         LoadFile(HWND hWnd, const std::wstring& path, int encoding, bool createIfMissing);
+    CDocument         LoadFile(HWND hWnd, const std::wstring& path, int encoding, bool createIfMissing,
+                               const LoadSettings& settings = LoadSettings::Read());
     bool              SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) const;
     bool              SaveFile(HWND hWnd, CDocument& doc, const std::wstring& path) const;
     static bool       UpdateFileTime(CDocument& doc, bool bIncludeReadonly);
