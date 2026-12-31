@@ -4,6 +4,7 @@
 
 - Folder search on Windows no longer reads settings while the rest of RevPad may be changing them.
 - Opening, closing and quitting with many tabs is much faster on Windows.
+- Script error messages on Windows no longer show random values, or risk a crash, when the script engine cannot supply the position or details. They also include descriptions that the engine supplies on request.
 
 ## v2.3
 
