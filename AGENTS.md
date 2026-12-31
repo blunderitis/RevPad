@@ -14,6 +14,12 @@ To check access from the resumed session, run `gh api user --jq .login` and `gh 
 
 When the user says `prep git`, `git prepare`, or makes an equivalent request, create a Windows batch file named `update-git.bat` in the repository root. Before preparing the script, review the full repository status, including staged changes, unstaged changes, and all non-ignored untracked files. Unless the user specifies a narrower scope, include every addition, modification, and deletion, including changes made by the user. Stage them from the repository root with `git add -A -- .`, commit them with a message describing the full change set, and push to `origin/main`. Follow any branch, remote, commit message, or scope the user specifies. The script should stop if a Git command fails. Run the prepared batch file immediately as part of the same request unless the user explicitly asks for preparation only. Report the result.
 
+## Sync main after merging pull requests
+
+After merging a PR or a batch of PRs into `main`, always fetch `origin/main` and fast-forward local `main` to it. In the checkout where `main` is active, run `git fetch origin main` followed by `git merge --ff-only origin/main`. Verify that `main` and `origin/main` point to the same commit and that it contains the merged changes. Check and report the working tree status.
+
+Preserve local work and the user's active branch. If local changes or divergent commits prevent the fast-forward, report the blocker without resetting, discarding changes or force-pushing.
+
 ## Release numbering and retention
 
 Use the latest published RevPad release as the starting point for each new version. The minor number is always a single digit from 0 to 9. Increment it by one until it reaches 9. After `.9`, increment the major number and reset the minor number to 0. For example, `v1.8` → `v1.9` → `v2.0` → `v2.1`, and `v2.9` → `v3.0`.

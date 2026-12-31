@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Saving a file as administrator on Windows no longer reports an error after the file was saved.
-- On Windows, tabs with accented letters, emoji or other non-ASCII text in their undo history can be moved to another window. Undo history for such text also survives a restart.
+- On Windows, tabs with accented letters, emoji or other non-ASCII text in their undo history can be moved to another window. Undo history for such text also survives a restart. When you upgrade, RevPad reopens your files and tabs but skips undo history saved by v2.4 or earlier because those records may contain incorrect text.
 
 ## v2.4
 
