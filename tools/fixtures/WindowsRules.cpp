@@ -2,6 +2,7 @@
 #include "../../src/RelatedFile.h"
 #include "../../src/CompletionText.h"
 #include "../../src/AnnotationKey.h"
+#include "../../src/UndoText.h"
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -79,6 +80,24 @@ static void annotationKeys()
           !parseAnnotationKey(L"ann01\0" L"regex"), "Read an annotation key past its end");
 }
 
+static void undoText()
+{
+    std::string all;
+    for (int byte = 0; byte < 256; ++byte) all += static_cast<char>(byte);
+    for (const std::string& text : {std::string("q"), std::string("caf\xc3\xa9"), std::string("\xe6\x97\xa5"),
+                                    std::string("\xf0\x9f\x8c\x99*\r\n"), all})
+    {
+        std::string decoded;
+        const auto encoded = UndoText::encode(text);
+        check(UndoText::decode(encoded, decoded) && decoded == text, "Undo text changed in a saved session or tab move");
+        check(encoded.find(L'*') == encoded.npos, "Undo text contains the tab transfer separator");
+    }
+    std::string kept = "kept";
+    // The first two are what RevPad 2.4 stored for "q" and for U+65E5, which it garbled.
+    for (const auto* record : {L"cQ==", L"5Zal", L"", L"x:", L"x:7", L"x:7g", L"x:C3", L"71"})
+        check(!UndoText::decode(record, kept) && kept == "kept", "Accepted an invalid undo record");
+}
+
 int main()
 {
     try
@@ -87,6 +106,7 @@ int main()
         includes();
         completion();
         annotationKeys();
+        undoText();
     }
     catch (const std::exception& e)
     {

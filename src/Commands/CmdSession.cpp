@@ -28,6 +28,7 @@
 #include "OnOutOfScope.h"
 #include "SysInfo.h"
 #include "AppUtils.h"
+#include "UndoText.h"
 #include <sstream>
 #include <string>
 #include <vector>
@@ -124,7 +125,7 @@ void CCmdSessionLoad::OnClose()
                 auto& action = pos.m_undoData.m_actions[undoIdx];
                 settings.SetInt64(sessionSection(), CStringUtils::Format(L"undoactiontype%d_%d", index, undoIdx).c_str(), action.type);
                 settings.SetInt64(sessionSection(), CStringUtils::Format(L"undoactionposition%d_%d", index, undoIdx).c_str(), action.position);
-                settings.SetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", index, undoIdx).c_str(), CUnicodeUtils::StdGetUnicode(CStringUtils::base64_encode(action.text)).c_str());
+                settings.SetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", index, undoIdx).c_str(), UndoText::encode(action.text).c_str());
             }
         }
 
@@ -282,7 +283,7 @@ void CCmdSessionLoad::RestoreSavedSession() const
                 action.position = static_cast<Scintilla::Position>(settings.GetInt64(sessionSection(), CStringUtils::Format(L"undoactionposition%d_%d", fileNum, undoIdx).c_str(), -1));
                 const auto encoded = settings.GetString(sessionSection(), CStringUtils::Format(L"undoactiontext%d_%d", fileNum, undoIdx).c_str(), nullptr);
                 if (!encoded || !EditorHistory::IsTextAction(action.type) || action.position < 0 ||
-                    !decodeUndoText(encoded, action.text))
+                    !UndoText::decode(encoded, action.text))
                 {
                     undoData = {};
                     break;

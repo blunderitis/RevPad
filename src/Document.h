@@ -43,7 +43,6 @@ std::wstring         getEolFormatDescription(EOLFormat ft);
 EOLFormat            toEolFormat(Scintilla::EndOfLine eolMode);
 Scintilla::EndOfLine toEolMode(EOLFormat eolFormat);
 
-bool decodeUndoText(const std::wstring& encoded, std::string& text);
 
 class CDocument
 {

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Saving a file as administrator on Windows no longer reports an error after the file was saved.
+- On Windows, tabs with accented letters, emoji or other non-ASCII text in their undo history can be moved to another window. Undo history for such text also survives a restart.
 
 ## v2.4
 
