@@ -31,7 +31,8 @@ inline std::optional<AnnotationKey> parseAnnotationKey(const wchar_t* key)
         return startsWith(text, expected) && !text[std::wcslen(expected)];
     };
 
-    if (!startsWith(key, L"ann"))
+    // Shorter keys end before the position checked below.
+    if (std::wcslen(key) < 6 || !startsWith(key, L"ann"))
         return {};
     const auto number = static_cast<int>(std::wcstol(key + 3, nullptr, 10));
     if (equals(key + 6, L"regex"))
