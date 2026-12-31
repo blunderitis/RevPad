@@ -589,6 +589,8 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
     SetIcon();
 
     CAppUtils::CreateImage(MAKEINTRESOURCE(IDB_EMPTY), g_emptyIcon);
+    // Release the icon before COM shuts down, whichever way this function returns.
+    OnOutOfScope(g_emptyIcon = nullptr;);
 
     if (parser->HasKey(L"elevate") && parser->HasVal(L"savepath") && parser->HasVal(L"path"))
     {
@@ -636,7 +638,6 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
         }
     }
     CCommandHandler::ShutDown();
-    g_emptyIcon = nullptr;
     Animator::ShutDown();
     return static_cast<int>(msg.wParam);
 }
