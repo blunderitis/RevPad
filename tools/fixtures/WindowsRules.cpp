@@ -1,6 +1,7 @@
 #include "../../src/UpdateManifest.h"
 #include "../../src/RelatedFile.h"
 #include "../../src/CompletionText.h"
+#include "../../src/AnnotationKey.h"
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -54,6 +55,20 @@ static void completion()
           !CompletionText::isWordChar(static_cast<char>(0x80)), "Incorrect completion word boundary");
 }
 
+static void annotationKeys()
+{
+    const auto is = [](const wchar_t* text, int number, AnnotationPart part) {
+        const auto key = parseAnnotationKey(text);
+        return key && key->number == number && key->part == part;
+    };
+    check(is(L"ann001regex", 1, AnnotationPart::Regex) && is(L"ann001text", 1, AnnotationPart::Text) &&
+          is(L"ANN120Regex", 120, AnnotationPart::Regex) && is(L"Ann999TEXT", 999, AnnotationPart::Text),
+          "Rejected a valid annotation key");
+    check(!parseAnnotationKey(L"Style001") && !parseAnnotationKey(L"annotate") && !parseAnnotationKey(L"ann001other") &&
+          !parseAnnotationKey(L"ann001regexp") && !parseAnnotationKey(L"ann001tex") && !parseAnnotationKey(L"ann0001text"),
+          "Accepted an invalid annotation key");
+}
+
 int main()
 {
     try
@@ -61,6 +76,7 @@ int main()
         updates();
         includes();
         completion();
+        annotationKeys();
     }
     catch (const std::exception& e)
     {
