@@ -27,6 +27,7 @@
 #include "SettingsDlg.h"
 #include "StringUtils.h"
 #include "UnicodeUtils.h"
+#include "UndoText.h"
 #include "TempFile.h"
 #include "CommandHandler.h"
 #include "MRU.h"
@@ -794,7 +795,7 @@ bool CMainWindow::HandleCopyDataMoveTab(const COPYDATASTRUCT& cds)
     if (!field(encoding) || !field(saving) || !field(bom) || !field(savingBom) ||
         !field(stamp.dwHighDateTime) || !field(stamp.dwLowDateTime) || !std::getline(input, content, L'*'))
         return false;
-    auto pos = readTabState(input, decodeUndoText);
+    auto pos = readTabState(input, UndoText::decode);
     if (!pos)
         return false;
 
@@ -908,7 +909,7 @@ void CMainWindow::SendTabToWindow(DocID id, HWND target)
         output << undo.m_currentAction << L'*' << undo.m_savePoint << L'*' << undo.m_tentative << L'*';
         for (const auto& action : undo.m_actions)
             output << action.type << L'*' << action.position << L'*'
-                   << CUnicodeUtils::StdGetUnicode(CStringUtils::base64_encode(action.text)) << L'*';
+                   << UndoText::encode(action.text) << L'*';
     }
 
     auto data = output.str();

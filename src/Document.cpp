@@ -20,13 +20,6 @@
 #include "UnicodeUtils.h"
 #include <CommandHandler.h>
 
-bool decodeUndoText(const std::wstring& encoded, std::string& text)
-{
-    const auto bytes = CUnicodeUtils::StdGetUTF8(encoded);
-    text = CStringUtils::base64_decode(bytes);
-    return !text.empty() && CStringUtils::base64_encode(text) == bytes;
-}
-
 std::wstring getEolFormatDescription(EOLFormat ft)
 {
     std::wstring sFt;

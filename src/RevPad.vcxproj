@@ -462,6 +462,7 @@
     <ClInclude Include="GitOverlay.h" />
     <ClInclude Include="ClangProtocol.h" />
     <ClInclude Include="EditorHistory.h" />
+    <ClInclude Include="UndoText.h" />
     <ClInclude Include="FunctionSignature.h" />
     <ClInclude Include="GitPorcelain.h" />
     <ClInclude Include="Indentation.h" />

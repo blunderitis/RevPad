@@ -125,6 +125,9 @@
     <ClInclude Include="ClangProtocol.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="UndoText.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="EditorHistory.h">
       <Filter>Header Files</Filter>
     </ClInclude>

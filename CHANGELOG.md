@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, tabs with accented letters, emoji or other non-ASCII text in their undo history can be moved to another window. Undo history for such text also survives a restart.
+
 ## v2.4
 
 - Opening and closing many tabs on Windows is faster, especially when quitting RevPad.
