@@ -232,14 +232,29 @@ HRESULT BasicScriptHost::Parse(const std::wstring& source)
 
 HRESULT BasicScriptHost::OnScriptError(IActiveScriptError* err)
 {
-    EXCEPINFO e;
+    std::wstring sMsg = CStringUtils::Format(L"Script error in file '%s':\n", m_path.c_str());
 
-    err->GetExceptionInfo(&e);
-    DWORD cookie;
-    ULONG line;
-    LONG  charpos;
-    err->GetSourcePosition(&cookie, &line, &charpos);
-    std::wstring sMsg = CStringUtils::Format(L"Script error in file '%s':\nline %lu, pos %ld\n%s\nscode = %xld\nwcode = %xd", m_path.c_str(), line + 1, charpos + 1, (e.bstrDescription == nullptr ? L"unknown" : e.bstrDescription), e.scode, e.wCode);
+    DWORD cookie  = 0;
+    ULONG line    = 0;
+    LONG  charpos = 0;
+    if (SUCCEEDED(err->GetSourcePosition(&cookie, &line, &charpos)))
+        sMsg += CStringUtils::Format(L"line %lu, pos %ld\n", line + 1, charpos + 1);
+    else
+        sMsg += L"unknown position\n";
+
+    EXCEPINFO e{};
+    if (SUCCEEDED(err->GetExceptionInfo(&e)))
+    {
+        // The engine may leave the description to be filled in on request.
+        if (e.pfnDeferredFillIn)
+            e.pfnDeferredFillIn(&e);
+        sMsg += CStringUtils::Format(L"%s\nscode = 0x%08lX\nwcode = 0x%X", (e.bstrDescription == nullptr ? L"unknown" : e.bstrDescription), e.scode, e.wCode);
+        SysFreeString(e.bstrSource);
+        SysFreeString(e.bstrDescription);
+        SysFreeString(e.bstrHelpFile);
+    }
+    else
+        sMsg += L"no error details available";
 
     MessageBox(m_hWnd, sMsg.c_str(), L"RevPad Script error", MB_ICONERROR);
 
