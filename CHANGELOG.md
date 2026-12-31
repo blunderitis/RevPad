@@ -2,10 +2,19 @@
 
 ## Unreleased
 
-- Folder search on Windows no longer reads settings while the rest of RevPad may be changing them.
-- Opening, closing and quitting with many tabs is much faster on Windows.
-- Script error messages on Windows no longer show random values, or risk a crash, when the script engine cannot supply the position or details. They also include descriptions that the engine supplies on request.
-- On Windows, a malformed annotation key in a custom style file no longer interferes with valid annotations.
+## v2.4
+
+- Opening and closing many tabs on Windows is faster, especially when quitting RevPad.
+- Windows folder searches keep the encoding and change history settings in effect when the search starts. You can change preferences without affecting a search in progress.
+- Windows script errors now show descriptions supplied on request. If the script engine omits the location or error details, RevPad displays the information it has without showing random values or crashing.
+- On Windows, malformed annotation keys in custom style files no longer interfere with valid rules. The [guide](https://github.com/blunderitis/RevPad/blob/v2.4/docs/guide.md) shows how to add notes to matching lines.
+- The Windows translation template now includes recent commands such as Review Tools and Scheme Console.
+
+Thanks to [Zach Struck](https://github.com/zachstruck) for the Windows fixes, translation checks and documentation updates.
+
+The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
+
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). RevPad v2.4 builds it with the [Windows build script](https://github.com/blunderitis/RevPad/blob/v2.4/tools/BuildReview.ps1) and the [Linux and macOS build script](https://github.com/blunderitis/RevPad/blob/v2.4/tools/BuildLinuxReviewEngine.sh).
 
 ## v2.3
 
