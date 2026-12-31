@@ -72,6 +72,25 @@ Hover over the Git gutter beside a saved line for its author, date, commit, and 
 
 On Linux and macOS, use **Syntax Language** to correct a guess or select **Automatic** to restore detection. On Windows, choose a language from **Lexer**.
 
+**Show notes on matching lines (Windows).** A custom style file can show a note at the end of every line that matches a regular expression. Add the rules to `userconfig` or a `.bplex` file in RevPad’s data folder, then restart RevPad. The folder is normally `%APPDATA%\RevPad` for installed copies, or the folder containing `RevPad.exe` for portable ones. This example marks Python lines that contain either emoji:
+
+```ini
+[SCLEX_PYTHON]
+Lexer=2
+LexerName=python
+ann001regex=.*(?:🔥|🐛).*
+ann001text=Check this line
+```
+
+Number each rule with three digits, from `000` to `999`. The expression must match the whole line and ignores case for ASCII letters only.
+
+Emoji and other non-ASCII characters work in the note and as literal text in the expression. However, matching works on UTF-8 bytes, so the expression sees each of these characters as several:
+
+- Use `(?:🔥|🐛)` instead of `[🔥🐛]`. Brackets can miss these characters or match the wrong ones.
+- Put the character in a group before `+`, `*`, `?` or a count, as in `(?:🔥)+`.
+- `.` matches only part of the character, although `.*` can match all of it. `\w` doesn’t match accented letters.
+- Some emoji include invisible characters, so two that look the same may not match. Copy the emoji from the file you want to match.
+
 ## Scheme
 
 Open a `.scm` script or a `.sld` library. For a new tab, select **Scheme** in Syntax Language or Lexer. Use Command in place of Ctrl and Option in place of Alt on macOS.
