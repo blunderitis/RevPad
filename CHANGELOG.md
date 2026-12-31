@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Saving a file as administrator on Windows no longer reports an error after the file was saved.
+
 ## v2.4
 
 - Opening and closing many tabs on Windows is faster, especially when quitting RevPad.
