@@ -16,6 +16,7 @@
 //
 #include "stdafx.h"
 #include "LexStyles.h"
+#include "AnnotationKey.h"
 #include "LanguageDetection.h"
 #include "SimpleIni.h"
 #include "WindowsFile.h"
@@ -282,17 +283,18 @@ void CLexStyles::Load()
                     lexerData.properties[n]                = vl;
                     userLexerData.properties[std::move(n)] = std::move(vl);
                 }
-                else if (_wcsnicmp(L"ann", it, 3) == 0)
+                else if (const auto key = parseAnnotationKey(it))
                 {
-                    auto num = _wtoi(it + 3);
-                    if (_wcsicmp(it + 6, L"regex") == 0)
+                    auto value = CUnicodeUtils::StdGetUTF8(ini->GetValue(lexerName.c_str(), it, L""));
+                    switch (key->part)
                     {
-                        assert(!annotations.contains(num));
-                        annotations[num].sRegex = CUnicodeUtils::StdGetUTF8(ini->GetValue(lexerName.c_str(), it, L""));
-                    }
-                    if (_wcsicmp(it + 6, L"text") == 0)
-                    {
-                        annotations[num].sText = CUnicodeUtils::StdGetUTF8(ini->GetValue(lexerName.c_str(), it, L""));
+                        case AnnotationPart::Regex:
+                            assert(!annotations.contains(key->number));
+                            annotations[key->number].sRegex = std::move(value);
+                            break;
+                        case AnnotationPart::Text:
+                            annotations[key->number].sText = std::move(value);
+                            break;
                     }
                 }
             }

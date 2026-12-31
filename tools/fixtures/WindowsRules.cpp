@@ -1,6 +1,7 @@
 #include "../../src/UpdateManifest.h"
 #include "../../src/RelatedFile.h"
 #include "../../src/CompletionText.h"
+#include "../../src/AnnotationKey.h"
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -54,6 +55,30 @@ static void completion()
           !CompletionText::isWordChar(static_cast<char>(0x80)), "Incorrect completion word boundary");
 }
 
+static void annotationKeys()
+{
+    const auto is = [](const wchar_t* text, int number, AnnotationPart part) {
+        const auto key = parseAnnotationKey(text);
+        return key && key->number == number && key->part == part;
+    };
+    check(is(L"ann001regex", 1, AnnotationPart::Regex) && is(L"ann001text", 1, AnnotationPart::Text) &&
+          is(L"ANN120Regex", 120, AnnotationPart::Regex) && is(L"Ann999TEXT", 999, AnnotationPart::Text),
+          "Rejected a valid annotation key");
+    check(!parseAnnotationKey(L"Style001") && !parseAnnotationKey(L"annotate") && !parseAnnotationKey(L"ann001other") &&
+          !parseAnnotationKey(L"ann001regexp") && !parseAnnotationKey(L"ann001tex") && !parseAnnotationKey(L"ann0001text"),
+          "Accepted an invalid annotation key");
+    check(!parseAnnotationKey(L"") && !parseAnnotationKey(L"ann") && !parseAnnotationKey(L"ann1") &&
+          !parseAnnotationKey(L"ann01") && !parseAnnotationKey(L"ann001") && !parseAnnotationKey(L"ann1text"),
+          "Accepted a short annotation key");
+    check(!parseAnnotationKey(L"annabcregex") && !parseAnnotationKey(L"ann-01regex") && !parseAnnotationKey(L"ann 01text") &&
+          !parseAnnotationKey(L"ann01xtext") && !parseAnnotationKey(L"ann\u00e9\u00e9\u00e9regex") &&
+          !parseAnnotationKey(L"ann\uff10\uff10\uff11regex") && !parseAnnotationKey(L"ann\u0660\u0660\u0661text"),
+          "Accepted an annotation key without three ASCII digits");
+    // The value follows the key in memory when a style file is loaded.
+    check(!parseAnnotationKey(L"ann\0" L"12regex") && !parseAnnotationKey(L"ann1\0" L"xtext") &&
+          !parseAnnotationKey(L"ann01\0" L"regex"), "Read an annotation key past its end");
+}
+
 int main()
 {
     try
@@ -61,6 +86,7 @@ int main()
         updates();
         includes();
         completion();
+        annotationKeys();
     }
     catch (const std::exception& e)
     {
