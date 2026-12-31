@@ -286,13 +286,16 @@ void CLexStyles::Load()
                 else if (const auto key = parseAnnotationKey(it))
                 {
                     auto value = CUnicodeUtils::StdGetUTF8(ini->GetValue(lexerName.c_str(), it, L""));
-                    if (key->part == AnnotationPart::Regex)
+                    switch (key->part)
                     {
-                        assert(!annotations.contains(key->number));
-                        annotations[key->number].sRegex = std::move(value);
+                        case AnnotationPart::Regex:
+                            assert(!annotations.contains(key->number));
+                            annotations[key->number].sRegex = std::move(value);
+                            break;
+                        case AnnotationPart::Text:
+                            annotations[key->number].sText = std::move(value);
+                            break;
                     }
-                    else
-                        annotations[key->number].sText = std::move(value);
                 }
             }
             if (!annotations.empty())
