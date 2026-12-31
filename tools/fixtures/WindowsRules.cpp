@@ -70,6 +70,10 @@ static void annotationKeys()
     check(!parseAnnotationKey(L"") && !parseAnnotationKey(L"ann") && !parseAnnotationKey(L"ann1") &&
           !parseAnnotationKey(L"ann01") && !parseAnnotationKey(L"ann001") && !parseAnnotationKey(L"ann1text"),
           "Accepted a short annotation key");
+    check(!parseAnnotationKey(L"annabcregex") && !parseAnnotationKey(L"ann-01regex") && !parseAnnotationKey(L"ann 01text") &&
+          !parseAnnotationKey(L"ann01xtext") && !parseAnnotationKey(L"ann\u00e9\u00e9\u00e9regex") &&
+          !parseAnnotationKey(L"ann\uff10\uff10\uff11regex") && !parseAnnotationKey(L"ann\u0660\u0660\u0661text"),
+          "Accepted an annotation key without three ASCII digits");
     // The value follows the key in memory when a style file is loaded.
     check(!parseAnnotationKey(L"ann\0" L"12regex") && !parseAnnotationKey(L"ann1\0" L"xtext") &&
           !parseAnnotationKey(L"ann01\0" L"regex"), "Read an annotation key past its end");

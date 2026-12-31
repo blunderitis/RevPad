@@ -16,7 +16,7 @@ struct AnnotationKey
     AnnotationPart part;
 };
 
-// Parses a key from a style file: "ann", a three-digit number, then "regex" or "text".
+// Parses a key from a style file: "ann", three ASCII digits, then "regex" or "text".
 inline std::optional<AnnotationKey> parseAnnotationKey(const wchar_t* key)
 {
     const auto startsWith = [](const wchar_t* text, const wchar_t* prefix) {
@@ -31,10 +31,16 @@ inline std::optional<AnnotationKey> parseAnnotationKey(const wchar_t* key)
         return startsWith(text, expected) && !text[std::wcslen(expected)];
     };
 
-    // Shorter keys end before the position checked below.
-    if (std::wcslen(key) < 6 || !startsWith(key, L"ann"))
+    if (!startsWith(key, L"ann"))
         return {};
-    const auto number = static_cast<int>(std::wcstol(key + 3, nullptr, 10));
+    int number = 0;
+    for (int i = 3; i < 6; ++i)
+    {
+        // This also stops at the end of a key that is too short.
+        if (key[i] < L'0' || key[i] > L'9')
+            return {};
+        number = number * 10 + (key[i] - L'0');
+    }
     if (equals(key + 6, L"regex"))
         return AnnotationKey{number, AnnotationPart::Regex};
     if (equals(key + 6, L"text"))
