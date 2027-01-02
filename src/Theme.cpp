@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include "ControlText.h"
 #include "Theme.h"
 #include "RevPad.h"
 #include "AppUtils.h"
@@ -550,17 +551,16 @@ LRESULT CTheme::ComboBoxSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
             LPDRAWITEMSTRUCT pDis           = reinterpret_cast<LPDRAWITEMSTRUCT>(lParam);
             HDC              hDC            = pDis->hDC;
             RECT             rc             = pDis->rcItem;
-            wchar_t          itemText[1024] = {0};
-
-            COMBOBOXEXITEM   cbi            = {0};
-            cbi.mask                        = CBEIF_TEXT | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE | CBEIF_OVERLAY | CBEIF_INDENT;
-            cbi.iItem                       = pDis->itemID;
-            cbi.cchTextMax                  = _countof(itemText);
-            cbi.pszText                     = itemText;
-
-            auto cwnd                       = GetParent(hWnd);
-
-            if (SendMessage(cwnd, CBEM_GETITEM, 0, reinterpret_cast<LPARAM>(&cbi)))
+            std::wstring itemText;
+            COMBOBOXEXITEM cbi{};
+            cbi.mask = CBEIF_TEXT | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE | CBEIF_OVERLAY | CBEIF_INDENT;
+            cbi.iItem = pDis->itemID;
+            auto cwnd = GetParent(hWnd);
+            if (readControlText(itemText, [&](wchar_t* buffer, int capacity) {
+                    cbi.cchTextMax = capacity;
+                    cbi.pszText = buffer;
+                    return SendMessage(cwnd, CBEM_GETITEM, 0, reinterpret_cast<LPARAM>(&cbi)) ? cbi.pszText : nullptr;
+                }))
             {
                 rc.left += (cbi.iIndent * 10);
                 auto img = (pDis->itemState & LVIS_SELECTED) ? cbi.iSelectedImage : cbi.iImage;
@@ -588,7 +588,7 @@ LRESULT CTheme::ComboBoxSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 
                 SetTextColor(pDis->hDC, darkTextColor);
                 SetBkMode(hDC, TRANSPARENT);
-                DrawText(hDC, cbi.pszText, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                DrawText(hDC, itemText.c_str(), -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
                 return TRUE;
             }
         }
@@ -642,9 +642,11 @@ LRESULT CTheme::AutoSuggestSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             LPDRAWITEMSTRUCT pDis          = reinterpret_cast<LPDRAWITEMSTRUCT>(lParam);
             HDC              hDC           = pDis->hDC;
             RECT             rc            = pDis->rcItem;
-            wchar_t          itemText[256] = {};
-            // get the text from sub-items
-            ListView_GetItemText(pDis->hwndItem, pDis->itemID, 0, itemText, _countof(itemText));
+            std::wstring itemText;
+            readControlText(itemText, [&](wchar_t* buffer, int capacity) {
+                ListView_GetItemText(pDis->hwndItem, pDis->itemID, 0, buffer, capacity);
+                return buffer;
+            });
 
             if (pDis->itemState & LVIS_FOCUSED)
                 ::SetBkColor(hDC, darkDisabledTextColor);
@@ -654,7 +656,7 @@ LRESULT CTheme::AutoSuggestSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
             SetTextColor(pDis->hDC, darkTextColor);
             SetBkMode(hDC, TRANSPARENT);
-            DrawText(hDC, itemText, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawText(hDC, itemText.c_str(), -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
             return TRUE;
         case WM_DESTROY:

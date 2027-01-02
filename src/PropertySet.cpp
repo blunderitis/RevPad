@@ -30,13 +30,13 @@ void CPropertySet::InitializeCommandProperties(int categoryId, int commandId, UI
 void CPropertySet::InitializeItemProperties(IUIImagePtr image, PCWSTR label, int categoryId)
 {
     m_pImgItem = image;
-    StringCchCopyW(m_wszLabel, MAX_RESOURCE_LENGTH, label);
+    m_wszLabel = label ? label : L"";
     m_categoryId = categoryId;
 }
 
 void CPropertySet::InitializeCategoryProperties(PCWSTR label, int categoryId)
 {
-    StringCchCopyW(m_wszLabel, MAX_RESOURCE_LENGTH, label);
+    m_wszLabel = label ? label : L"";
     m_categoryId = categoryId;
 }
 
@@ -74,7 +74,7 @@ STDMETHODIMP CPropertySet::GetValue(REFPROPERTYKEY key, PROPVARIANT *ppropvar)
     }
     else if (key == UI_PKEY_Label)
     {
-        return UIInitPropertyFromString(UI_PKEY_Label, m_wszLabel, ppropvar);
+        return UIInitPropertyFromString(UI_PKEY_Label, m_wszLabel.c_str(), ppropvar);
     }
     else if (key == UI_PKEY_CategoryId)
     {

@@ -1071,9 +1071,9 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
     const bool darkSyntax = theme.IsDarkTheme() && !theme.IsHighContrastMode();
     const bool reviewDark = darkSyntax && SyntaxPalette::supports(lang, lexerData.name);
 
-    wchar_t     localeName[100];
-    GetUserDefaultLocaleName(localeName, _countof(localeName));
-    m_scintilla.SetFontLocale(CUnicodeUtils::StdGetUTF8(localeName).c_str());
+    wchar_t localeName[LOCALE_NAME_MAX_LENGTH]{};
+    if (GetUserDefaultLocaleName(localeName, _countof(localeName)))
+        m_scintilla.SetFontLocale(CUnicodeUtils::StdGetUTF8(localeName).c_str());
 
     // first set up only the default styles
     std::string sFontName = CUnicodeUtils::StdGetUTF8(CIniSettings::Instance().GetString(L"View", L"FontName", L"Courier New"));

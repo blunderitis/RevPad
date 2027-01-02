@@ -8,6 +8,7 @@ struct DraftOrigin
 {
     std::wstring path;
     FILETIME writeTime{};
+    std::string digest;
     int encoding = -1;
     int encodingSaving = -1;
     int eol = 0;

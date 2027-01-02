@@ -426,6 +426,11 @@ void SCI_METHOD LexerSimple::Lex(Sci_PositionU startPos, Sci_Position length, in
             case SimpleStyles::Identifier:
                 if (!IsAWordChar(sc.ch))
                 {
+                    if (sc.LengthCurrent() >= 1000)
+                    {
+                        sc.SetState(SimpleStyles::Default);
+                        break;
+                    }
                     char s[1000];
                     char sl[1000];
                     sc.GetCurrentLowered(sl, std::size(sl));

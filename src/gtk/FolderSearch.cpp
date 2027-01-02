@@ -9,11 +9,33 @@
 #include <string_view>
 #include <vector>
 
+std::string searchPreviewMarkup(std::string_view line, size_t start, size_t end)
+{
+    constexpr size_t previewBytes = 480;
+    if (start > end || end > line.size()) return {};
+    // Keep the match visible even on minified lines, with enough context on each side.
+    size_t first = start > previewBytes / 2 ? start - previewBytes / 2 : 0;
+    while (first < start && (static_cast<unsigned char>(line[first]) & 0xc0) == 0x80) ++first;
+    size_t last = std::min(line.size(), first + previewBytes);
+    while (last > start && last < line.size() && (static_cast<unsigned char>(line[last]) & 0xc0) == 0x80) --last;
+    end = std::min(end, last);
+    auto escape = [&](size_t from, size_t to) {
+        auto* valid = g_utf8_make_valid(line.data() + from, to - from);
+        auto* markup = g_markup_escape_text(valid, -1);
+        std::string result(markup);
+        g_free(valid);
+        g_free(markup);
+        return result;
+    };
+    return (first ? "… " : "") + escape(first, start) + "<b>" + escape(start, end) + "</b>" +
+           escape(end, last) + (last < line.size() ? " …" : "");
+}
+
 namespace
 {
 constexpr size_t maxMatches = 2000;
-constexpr size_t previewBytes = 480;
-constexpr size_t trailingContext = 80;
+constexpr size_t maxRecordBytes = 4 * 1024 * 1024;
+constexpr size_t maxResultBytes = 8 * 1024 * 1024;
 
 struct Match { std::string path, text; int line, column, length; };
 struct Query
@@ -22,6 +44,19 @@ struct Query
     bool regex, matchCase, wholeWord, recursive, filenames;
     std::vector<Match> matches;
     bool truncated = false;
+    size_t remaining = maxResultBytes;
+
+    void add(Match match)
+    {
+        const auto size = match.path.size() + match.text.size();
+        if (size > remaining || matches.size() >= maxMatches)
+        {
+            truncated = true;
+            return;
+        }
+        remaining -= size;
+        matches.push_back(std::move(match));
+    }
 };
 
 struct Search
@@ -63,25 +98,6 @@ std::string resultBytes(json_object* field)
     return result;
 }
 
-std::string previewMarkup(std::string_view line, size_t start, size_t end)
-{
-    // Keep the match visible even on minified lines, with enough context on each side.
-    size_t first = start > previewBytes / 2 ? start - previewBytes / 2 : 0;
-    while (first < start && (static_cast<unsigned char>(line[first]) & 0xc0) == 0x80) ++first;
-    size_t last = std::min(line.size(), std::max(first + previewBytes, end + trailingContext));
-    while (last < line.size() && (static_cast<unsigned char>(line[last]) & 0xc0) == 0x80) ++last;
-    auto escape = [&](size_t from, size_t to) {
-        auto* valid = g_utf8_make_valid(line.data() + from, to - from);
-        auto* markup = g_markup_escape_text(valid, -1);
-        std::string result(markup);
-        g_free(valid);
-        g_free(markup);
-        return result;
-    };
-    return (first ? "… " : "") + escape(first, start) + "<b>" + escape(start, end) + "</b>" +
-           escape(end, last) + (last < line.size() ? " …" : "");
-}
-
 void readMatches(Query& query, const char* record)
 {
     std::unique_ptr<json_object, decltype(&json_object_put)> json(json_tokener_parse(record), json_object_put);
@@ -102,14 +118,14 @@ void readMatches(Query& query, const char* record)
     if (!json_object_is_type(matches, json_type_array) || path.empty() || path.find('\0') != path.npos || row < 1)
         return;
     line.erase(line.find_last_not_of("\r\n") + 1);
-    for (size_t i = 0; i < json_object_array_length(matches) && query.matches.size() < maxMatches; ++i)
+    for (size_t i = 0; i < json_object_array_length(matches) && !query.truncated && query.matches.size() < maxMatches; ++i)
     {
         auto* match = json_object_array_get_idx(matches, i);
         if (!json_object_is_type(match, json_type_object)) continue;
         int start = number(json_object_object_get(match, "start"));
         int end = number(json_object_object_get(match, "end"));
         if (start < 0 || end < start || static_cast<size_t>(end) > line.size()) continue;
-        query.matches.push_back({path, previewMarkup(line, start, end), row, start, end - start});
+        query.add({path, searchPreviewMarkup(line, start, end), row, start, end - start});
     }
 }
 
@@ -167,29 +183,31 @@ void run(GTask* task, gpointer, gpointer data, GCancellable* cancel)
         g_task_return_error(task, error);
         return;
     }
-    auto* stream = g_data_input_stream_new(g_subprocess_get_stdout_pipe(process));
-    while (!g_cancellable_is_cancelled(cancel))
+    auto* stream = g_subprocess_get_stdout_pipe(process);
+    std::string record;
+    const char delimiter = query.filenames ? '\0' : '\n';
+    while (!g_cancellable_is_cancelled(cancel) && !query.truncated)
     {
-        if (query.filenames)
+        char chunk[16384];
+        const auto count = g_input_stream_read(stream, chunk, sizeof(chunk), cancel, &error);
+        if (count <= 0) break;
+        std::string_view bytes(chunk, static_cast<size_t>(count));
+        while (!bytes.empty() && !query.truncated)
         {
-            gsize length = 0;
-            auto* path = g_data_input_stream_read_upto(stream, "\0", 1, &length, cancel, &error);
-            if (!path) break;
-            g_data_input_stream_read_byte(stream, cancel, &error);
-            if (!error) query.matches.push_back({std::string(path, length), "", 1, 0, 0});
-            g_free(path);
-        }
-        else
-        {
-            auto* record = g_data_input_stream_read_line(stream, nullptr, cancel, &error);
-            if (!record) break;
-            readMatches(query, record);
-            g_free(record);
-        }
-        if (error || query.matches.size() >= maxMatches)
-        {
-            query.truncated = !error;
-            break;
+            auto end = bytes.find(delimiter);
+            auto piece = bytes.substr(0, end);
+            if (piece.size() > maxRecordBytes - record.size())
+            {
+                query.truncated = true;
+                break;
+            }
+            record.append(piece);
+            if (end == bytes.npos) break;
+            if (query.filenames) query.add({record, "", 1, 0, 0});
+            else readMatches(query, record.c_str());
+            record.clear();
+            bytes.remove_prefix(end + 1);
+            if (query.matches.size() >= maxMatches) query.truncated = true;
         }
     }
     if (error || query.truncated || g_cancellable_is_cancelled(cancel))
@@ -204,7 +222,6 @@ void run(GTask* task, gpointer, gpointer data, GCancellable* cancel)
         };
         return key(a) < key(b);
     });
-    g_object_unref(stream);
     g_object_unref(process);
     if (error)
         g_task_return_error(task, error);
@@ -232,7 +249,7 @@ void finished(GObject* object, GAsyncResult* result, gpointer)
     }
     std::string status = std::to_string(query.matches.size()) + (query.filenames ? " matching files" : " matches");
     if (query.truncated)
-        status = "Showing the first " + status;
+        status = "Showing the first " + status + " (search limit reached)";
     if (error)
     {
         status += std::string(" — ") + error->message;

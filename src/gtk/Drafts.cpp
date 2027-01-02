@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <sys/file.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 // Atomic replacement changes the draft inode. Lock a stable sidecar instead.
 struct DraftLease
@@ -65,9 +66,20 @@ bool writeDraft(Draft& draft, GError** error)
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_BUSY, "Cannot claim this recovery file.");
         return false;
     }
+    if (draft.text.size() > recoveryBudget)
+    {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, draftLimitMessage);
+        return false;
+    }
     auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, draft.text.data(), draft.text.size(), 1);
     auto* record = g_variant_ref_sink(g_variant_new("(sssix@ay)", draft.uri.c_str(), draft.etag.c_str(),
         draft.name.c_str(), static_cast<int>(draft.encoding), draft.caret, bytes));
+    if (g_variant_get_size(record) > recoveryBudget)
+    {
+        g_variant_unref(record);
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, draftLimitMessage);
+        return false;
+    }
     auto* file = g_file_new_for_path(draft.path.c_str());
     bool ok = g_file_replace_contents(file, static_cast<const char*>(g_variant_get_data(record)),
         g_variant_get_size(record), nullptr, FALSE, G_FILE_CREATE_PRIVATE, nullptr, nullptr, error);
@@ -84,43 +96,82 @@ bool removeDraft(const std::string& path, GError** error)
     return false;
 }
 
-std::vector<Draft> readDrafts(bool claim)
+std::vector<std::string> draftPaths()
 {
     auto folder = draftDirectory();
     auto* directory = g_dir_open(folder.c_str(), 0, nullptr);
-    std::vector<Draft> drafts;
-    if (!directory)
-        return drafts;
+    std::vector<std::string> paths;
+    if (!directory) return paths;
     while (const char* entry = g_dir_read_name(directory))
     {
-        if (!g_str_has_suffix(entry, ".draft"))
-            continue;
-        auto path = folder + "/" + entry;
-        auto lease = claim ? claimDraft(path) : nullptr;
-        if (claim && !lease) continue;
-        gchar* data = nullptr;
-        gsize size = 0;
-        if (!g_file_get_contents(path.c_str(), &data, &size, nullptr))
-            continue;
-        auto* record = g_variant_ref_sink(g_variant_new_from_data(G_VARIANT_TYPE(recordType), data, size,
-            FALSE, g_free, data));
-        if (g_variant_is_normal_form(record))
+        if (!g_str_has_suffix(entry, ".draft")) continue;
+        if (paths.size() >= 1024)
         {
-            const char *uri, *etag, *name;
-            int encoding;
-            gint64 caret;
-            GVariant* bytes;
-            g_variant_get(record, "(&s&s&six@ay)", &uri, &etag, &name, &encoding, &caret, &bytes);
-            gsize length = 0;
-            auto* text = static_cast<const char*>(g_variant_get_fixed_array(bytes, &length, 1));
-            if (knownEncoding(static_cast<Encoding>(encoding)))
-                drafts.push_back({path, uri, etag, name, std::string(text ? text : "", length),
-                    static_cast<Encoding>(encoding), caret, std::move(lease)});
-            g_variant_unref(bytes);
+            g_warning("Additional recovery files left on disk after 1024 entries");
+            break;
         }
-        g_variant_unref(record);
+        paths.push_back(folder + "/" + entry);
     }
     g_dir_close(directory);
-    std::sort(drafts.begin(), drafts.end(), [](const auto& a, const auto& b) { return a.path < b.path; });
+    std::sort(paths.begin(), paths.end());
+    return paths;
+}
+
+std::optional<Draft> readDraft(const std::string& path, bool claim, size_t remaining)
+{
+    auto lease = claim ? claimDraft(path) : nullptr;
+    if (claim && !lease) return {};
+    auto skip = [&]() -> std::optional<Draft> {
+        g_warning("Unreadable, malformed or oversized draft left on disk: %s", path.c_str());
+        return {};
+    };
+    struct Input
+    {
+        int fd;
+        ~Input() { if (fd >= 0) close(fd); }
+    } input{g_open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0)};
+    struct stat info{};
+    if (input.fd < 0 || fstat(input.fd, &info) || !S_ISREG(info.st_mode) ||
+        info.st_size <= 0 || static_cast<uint64_t>(info.st_size) > remaining) return skip();
+    const auto size = static_cast<size_t>(info.st_size);
+    std::unique_ptr<char, decltype(&g_free)> data(static_cast<char*>(g_try_malloc(size)), g_free);
+    if (!data) return skip();
+    for (size_t offset = 0; offset < size;)
+    {
+        auto count = read(input.fd, data.get() + offset, size - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return skip();
+        offset += count;
+    }
+    std::unique_ptr<GVariant, decltype(&g_variant_unref)> record(g_variant_ref_sink(
+        g_variant_new_from_data(G_VARIANT_TYPE(recordType), data.get(), size, FALSE, nullptr, nullptr)), g_variant_unref);
+    if (!g_variant_is_normal_form(record.get())) return skip();
+    const char *uri, *etag, *name;
+    int encoding;
+    gint64 caret;
+    GVariant* bytes;
+    g_variant_get(record.get(), "(&s&s&six@ay)", &uri, &etag, &name, &encoding, &caret, &bytes);
+    std::unique_ptr<GVariant, decltype(&g_variant_unref)> payload(bytes, g_variant_unref);
+    gsize length = 0;
+    auto* text = static_cast<const char*>(g_variant_get_fixed_array(bytes, &length, 1));
+    if (!knownEncoding(static_cast<Encoding>(encoding))) return skip();
+    try
+    {
+        return Draft{path, uri, etag, name, std::string(text ? text : "", length),
+                     static_cast<Encoding>(encoding), caret, std::move(lease)};
+    }
+    catch (const std::bad_alloc&) { return skip(); }
+}
+
+std::vector<Draft> readDrafts(bool claim)
+{
+    std::vector<Draft> drafts;
+    size_t remaining = recoveryBudget;
+    for (const auto& path : draftPaths())
+        if (auto draft = readDraft(path, claim, remaining))
+        {
+            remaining -= draft->text.size();
+            drafts.push_back(std::move(*draft));
+        }
     return drafts;
 }

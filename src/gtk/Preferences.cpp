@@ -122,14 +122,14 @@ Preferences::~Preferences()
     g_key_file_unref(config);
 }
 
-void Preferences::flush()
+bool Preferences::flush()
 {
     gchar* directory = g_path_get_dirname(path.c_str());
     g_mkdir_with_parents(directory, 0700);
     g_free(directory);
     // Serialize the read/merge/replace across instances, including creation.
     const int fd = g_open((path + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (fd < 0) { g_warning("Could not lock RevPad preferences: %s", g_strerror(errno)); return; }
+    if (fd < 0) { g_warning("Could not lock RevPad preferences: %s", g_strerror(errno)); return false; }
     struct Lock { int fd; ~Lock() { close(fd); } } lock{fd};
     if (flock(fd, LOCK_EX | LOCK_NB) != 0)
     {
@@ -142,7 +142,7 @@ void Preferences::flush()
                 prefs->flush();
                 return G_SOURCE_REMOVE;
             }, this);
-        return;
+        return false;
     }
     if (retryFlush)
     {
@@ -150,26 +150,36 @@ void Preferences::flush()
         retryFlush = 0;
     }
     std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> latest(g_key_file_new(), g_key_file_unref);
-    if (!loadSettings(latest.get(), path)) return;
+    if (!loadSettings(latest.get(), path)) return false;
+    // A session and its indexed undo keys must belong to one writer.
+    if (sessionPending)
+        g_key_file_remove_group(latest.get(), "session-undo", nullptr);
     auto local = settingsValues(config);
     for (const auto& [key, value] : baseline)
         if (!local.contains(key))
             g_key_file_remove_key(latest.get(), key.first.c_str(), key.second.c_str(), nullptr);
     for (const auto& [key, value] : local)
-        if (!baseline.contains(key) || baseline.at(key) != value)
+        if ((sessionPending && (key.first == "session-undo" || key.first == "session")) ||
+            !baseline.contains(key) || baseline.at(key) != value)
             g_key_file_set_value(latest.get(), key.first.c_str(), key.second.c_str(), value.c_str());
     gsize length = 0;
     gchar* text = g_key_file_to_data(latest.get(), &length, nullptr);
     auto* file = g_file_new_for_path(path.c_str());
     GError* error = nullptr;
-    if (!g_file_replace_contents(file, text, length, nullptr, FALSE, G_FILE_CREATE_PRIVATE, nullptr, nullptr, &error))
+    const bool saved = g_file_replace_contents(file, text, length, nullptr, FALSE, G_FILE_CREATE_PRIVATE, nullptr, nullptr, &error);
+    if (!saved)
     {
         g_warning("Could not save RevPad preferences: %s", error->message);
         g_error_free(error);
     }
-    else baseline = std::move(local);
+    else
+    {
+        baseline = std::move(local);
+        sessionPending = false;
+    }
     g_object_unref(file);
     g_free(text);
+    return saved;
 }
 
 GtkPageSetup* Preferences::pageSetup() const
@@ -231,7 +241,7 @@ EditorSession Preferences::session() const
     return result;
 }
 
-void Preferences::setSession(const EditorSession& session)
+bool Preferences::setSession(const EditorSession& session)
 {
     GVariantBuilder entries;
     g_variant_builder_init(&entries, G_VARIANT_TYPE("a(sxxxiiiaxs)"));
@@ -252,7 +262,8 @@ void Preferences::setSession(const EditorSession& session)
     g_key_file_set_string(config, "session", "documents", serialized);
     g_free(serialized);
     g_variant_unref(record);
-    flush();
+    sessionPending = true;
+    return flush();
 }
 
 std::string Preferences::excludedSearchFolders() const

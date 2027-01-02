@@ -16,6 +16,7 @@
 //
 #include "stdafx.h"
 #include "BasicScriptObject.h"
+#include "../EditorCharacter.h"
 #include "UnicodeUtils.h"
 #include "ClipboardHelper.h"
 #include "OnOutOfScope.h"
@@ -1520,10 +1521,9 @@ HRESULT BasicScriptObject::Invoke(DISPID id,
                 return DISP_E_BADPARAMCOUNT;
             if (FAILED(VariantChangeType(&p1, &args->rgvarg[0], VARIANT_ALPHABOOL, VT_INT)))
                 return DISP_E_TYPEMISMATCH;
-            char cbuf[3] = {0};
-            cbuf[0]      = static_cast<char>(Scintilla().CharAt(p1.intVal));
-            ret->vt      = VT_BSTR;
-            ret->bstrVal = _bstr_t(CUnicodeUtils::StdGetUnicode(cbuf).c_str()).Detach();
+            const auto text = editorCharacterAt(Scintilla(), p1.intVal);
+            ret->vt = VT_BSTR;
+            ret->bstrVal = _bstr_t(CUnicodeUtils::StdGetUnicode(text).c_str()).Detach();
         }
         break;
         case 902: // SciFindText

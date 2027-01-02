@@ -77,10 +77,14 @@ std::wstring CAppUtils::GetProgramFilesX86Folder()
 // A portable copy can run alongside an MSI installation.
 static bool IsRevPadInstalledHere()
 {
-    wchar_t folder[MAX_PATH] = {};
-    DWORD size = sizeof(folder);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\RevPad", L"InstallDir", RRF_RT_REG_SZ, nullptr, folder, &size) != ERROR_SUCCESS)
+    constexpr auto key = L"Software\\RevPad";
+    DWORD bytes = 0;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallDir", RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS ||
+        !bytes || bytes % sizeof(wchar_t)) return false;
+    std::wstring directory(bytes / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallDir", RRF_RT_REG_SZ, nullptr, directory.data(), &bytes) != ERROR_SUCCESS)
         return false;
+    const auto* folder = directory.c_str();
     auto installed = CPathUtils::Append(folder, L"RevPad.exe");
     return _wcsicmp(installed.c_str(), CPathUtils::GetLongPathname(CPathUtils::GetModulePath()).c_str()) == 0;
 }

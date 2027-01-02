@@ -422,6 +422,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         ShowFileLoadError(hWnd, path, message);
         return CDocument{};
     };
+    WindowsFile::Revision revision;
     unsigned long long remaining = fileSize;
     std::string text;
 
@@ -435,6 +436,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         if (!ReadFile(hFile, m_data + carry, requested, &lenFile, nullptr))
             return failLoad(GetLastError());
         if (lenFile != requested) return failLoad(ERROR_READ_FAULT);
+        if (!revision.append(m_data + carry, lenFile)) return failLoad(ERROR_INVALID_DATA);
         remaining -= lenFile;
         lenFile += static_cast<DWORD>(carry);
 
@@ -516,6 +518,7 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
         bFirst = false;
     } while (remaining);
 
+    if (!revision.finish(doc.m_diskDigest)) return failLoad(ERROR_INVALID_DATA);
     BY_HANDLE_FILE_INFORMATION finalInfo{};
     if (!GetFileInformationByHandle(hFile, &finalInfo) ||
         CompareFileTime(&fi.ftLastWriteTime, &finalInfo.ftLastWriteTime) ||
@@ -544,37 +547,33 @@ CDocument CDocumentManager::LoadFile(HWND hWnd, const std::wstring& path, int en
     return doc;
 }
 
-DWORD CDocumentManager::WriteDocument(const std::wstring& path, const CDocument& doc, const FILETIME* expected) const
+DWORD CDocumentManager::WriteDocument(const std::wstring& path, const CDocument& doc, const FILETIME* expected,
+                                      std::string_view contents, std::string* writtenDigest) const
 {
-    auto& sci = m_scratchScintilla.Scintilla();
-    sci.SetDocPointer(doc.m_document);
-    OnOutOfScope(sci.SetDocPointer(nullptr));
-    const auto length = sci.Length();
-    const auto* data = static_cast<const char*>(sci.CharacterPointer());
-    if (!data || length < 0) return ERROR_NOT_ENOUGH_MEMORY;
     const bool convert = doc.m_encodingSaving != -1;
     return WindowsFile::Replace(path, [&](HANDLE output) {
-        return WindowsEncoding::Encode(output, {data, static_cast<size_t>(length)},
+        return WindowsEncoding::Encode(output, contents,
                                        convert ? doc.m_encodingSaving : doc.m_encoding,
                                        convert ? doc.m_bHasBOMSaving : doc.m_bHasBOM, WriteBlockSize);
-    }, expected);
+    }, expected, expected ? std::string_view(doc.m_diskDigest) : std::string_view{}, writtenDigest);
 }
 
-bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) const
+bool CDocumentManager::SaveContents(HWND hWnd, CDocument& doc, std::string_view contents) const
 {
-    bTabMoved = false;
     if (doc.m_path.empty()) return false;
     const auto stamp = doc.m_lastWriteTime;
-    DWORD error = WriteDocument(doc.m_path, doc, &stamp);
+    std::string writtenDigest;
+    DWORD error = WriteDocument(doc.m_path, doc, &stamp, contents, &writtenDigest);
     if ((error == ERROR_ACCESS_DENIED || error == ERROR_WRITE_PROTECT) && !SysInfo::Instance().IsElevated())
     {
         const auto temp = CTempFiles::Instance().GetTempFilePath(true);
         OnOutOfScope(DeleteFileW(temp.c_str()));
-        error = WriteDocument(temp, doc, nullptr);
+        error = WriteDocument(temp, doc, nullptr, contents, &writtenDigest);
         if (!error)
         {
-            const auto command = CStringUtils::Format(L"/elevate /savepath:\"%s\" /path:\"%s\" /stamp:%lu-%lu",
+            auto command = CStringUtils::Format(L"/elevate /savepath:\"%s\" /path:\"%s\" /stamp:%lu-%lu",
                                                        doc.m_path.c_str(), temp.c_str(), stamp.dwHighDateTime, stamp.dwLowDateTime);
+            if (!doc.m_diskDigest.empty()) command += L" /digest:" + std::wstring(doc.m_diskDigest.begin(), doc.m_diskDigest.end());
             error = RunSelfElevated(hWnd, command, true);
         }
     }
@@ -584,11 +583,7 @@ bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) cons
         ShowFileSaveError(hWnd, doc.m_path, message);
         return false;
     }
-    auto& sci = m_scratchScintilla.Scintilla();
-    sci.SetDocPointer(doc.m_document);
-    sci.SetSavePoint();
-    m_scratchScintilla.EnableChangeHistory();
-    sci.SetDocPointer(nullptr);
+    doc.m_diskDigest = std::move(writtenDigest);
     if (doc.m_encodingSaving != -1)
     {
         doc.m_encoding = doc.m_encodingSaving;
@@ -602,7 +597,13 @@ bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) cons
 
 bool CDocumentManager::SaveFile(HWND hWnd, CDocument& doc, const std::wstring& path) const
 {
-    const DWORD error = WriteDocument(path, doc, nullptr);
+    auto& sci = m_scratchScintilla.Scintilla();
+    sci.SetDocPointer(doc.m_document);
+    OnOutOfScope(sci.SetDocPointer(nullptr));
+    const auto length = sci.Length();
+    const auto* data = static_cast<const char*>(sci.CharacterPointer());
+    if (!data || length < 0) return false;
+    const DWORD error = WriteDocument(path, doc, nullptr, {data, static_cast<size_t>(length)});
     if (!error) return true;
     CFormatMessageWrapper message(error);
     ShowFileSaveError(hWnd, path, message);
@@ -696,6 +697,7 @@ std::vector<char> CDocumentManager::ReadNewData(CDocument& doc)
     }
     fileSize = doc.m_fileSize + (std::min)(fileSize - doc.m_fileSize, maxTailRead) - carry;
     doc.m_lastWriteTime = fi.ftLastWriteTime;
+    doc.m_diskDigest.clear(); // A partial tail no longer has the original full-file digest.
     doc.m_fileSize = fileSize;
     return outVec;
 }

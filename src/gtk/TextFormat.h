@@ -23,12 +23,7 @@ struct FileRules
     std::optional<Encoding> encoding;
 };
 
-struct SaveEdits
-{
-    std::vector<std::pair<size_t,size_t>> spaces;
-    std::string newline;
-    void apply(Scintilla::ScintillaCall& editor) const;
-};
+#include "../SaveEdits.h"
 
 FileRules fileRules(GFile* file);
 void applyIndentSettings(Scintilla::ScintillaCall& editor, const FileRules& rules);

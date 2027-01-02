@@ -1,6 +1,7 @@
 #pragma once
 #include "ScannerPlatform.h"
 #include <exception>
+#include <algorithm>
 #include <fstream>
 #include <string_view>
 
@@ -39,6 +40,26 @@ public:
     }
 
 private:
+    void append(std::string_view bytes)
+    {
+        constexpr size_t limit = 64 * 1024;
+        if (partial.size() > limit) return;
+        auto count = (std::min)(bytes.size(), limit - partial.size());
+        partial.append(bytes.substr(0, count));
+        if (count < bytes.size())
+        {
+            // A UTF-8 character can straddle the limit, including between polls.
+            auto next = static_cast<unsigned char>(bytes[count]);
+            while (partial.size() > limit - 3 && (next & 0xc0) == 0x80)
+            {
+                next = static_cast<unsigned char>(partial.back());
+                partial.pop_back();
+            }
+            // Keep the marker outside the limit so later chunks are discarded until newline.
+            partial += " [line truncated]";
+        }
+    }
+
     void drain()
     {
         if (!emit) return;
@@ -55,13 +76,13 @@ private:
             offset += input.gcount();
             for (auto end = bytes.find('\n'); end != bytes.npos; end = bytes.find('\n'))
             {
-                partial.append(bytes.substr(0, end));
+                append(bytes.substr(0, end));
                 if (!partial.empty() && partial.back() == '\r') partial.pop_back();
                 emit(partial);
                 partial.clear();
                 bytes.remove_prefix(end + 1);
             }
-            partial.append(bytes);
+            append(bytes);
         } while (input);
     }
 

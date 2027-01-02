@@ -152,6 +152,22 @@ inline std::wstring matchDrive(std::wstring path, const std::wstring& workspace)
     return path;
 }
 
+constexpr size_t maxHeaderBytes = 16 * 1024;
+
+template<class NextByte>
+bool readHeaderLine(std::string& line, NextByte next)
+{
+    line.clear();
+    while (line.size() < maxHeaderBytes)
+    {
+        const int byte = next();
+        if (byte < 0 || !byte || byte == '\n') return false;
+        if (byte == '\r') return next() == '\n';
+        line.push_back(static_cast<char>(byte));
+    }
+    return false;
+}
+
 // The caller reads complete CRLF-delimited lines. A blank line ends the
 // header. EOF, duplicate lengths and partially parsed numbers fail closed.
 template<class ReadLine>
@@ -159,8 +175,11 @@ std::optional<size_t> contentLength(ReadLine readLine)
 {
     std::optional<size_t> length;
     std::string line;
+    size_t remaining = maxHeaderBytes;
     while (readLine(line))
     {
+        if (remaining < 2 || line.size() > remaining - 2) return {};
+        remaining -= line.size() + 2;
         if (line.empty())
             return length;
         auto colon = line.find(':');

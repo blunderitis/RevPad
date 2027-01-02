@@ -9,7 +9,7 @@
 #include "SchemeEditor.h"
 #include "DPIAware.h"
 #include "AppUtils.h"
-#include <commdlg.h>
+#include "OnOutOfScope.h"
 #include "Review/Functions.h"
 #include "Review/Work.h"
 #include "Review/Scanner.h"
@@ -609,15 +609,19 @@ void CMainWindow::SchemeCommand(UINT id)
                           MessageBoxW(*this, message.c_str(), L"Install Plague Scheme", MB_YESNOCANCEL | MB_ICONQUESTION);
             if (choice == IDNO)
             {
-                wchar_t path[MAX_PATH]{};
-                OPENFILENAMEW dialog{sizeof(dialog)};
-                dialog.hwndOwner = *this;
-                dialog.lpstrTitle = L"Choose pscm-eval.exe";
-                dialog.lpstrFile = path;
-                dialog.nMaxFile = MAX_PATH;
-                dialog.lpstrFilter = L"Plague Scheme\0pscm-eval.exe\0Executables\0*.exe\0";
-                dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-                if (!GetOpenFileNameW(&dialog)) return;
+                IFileOpenDialogPtr dialog;
+                if (CAppUtils::FailedShowMessage(dialog.CreateInstance(CLSID_FileOpenDialog))) return;
+                COMDLG_FILTERSPEC filters[] = {{L"Plague Scheme", L"pscm-eval.exe"}, {L"Executables", L"*.exe"}};
+                dialog->SetTitle(L"Choose pscm-eval.exe");
+                dialog->SetFileTypes(_countof(filters), filters);
+                dialog->SetOptions(FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+                const auto result = dialog->Show(*this);
+                if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED) || CAppUtils::FailedShowMessage(result)) return;
+                IShellItemPtr item;
+                if (CAppUtils::FailedShowMessage(dialog->GetResult(&item))) return;
+                PWSTR path = nullptr;
+                if (CAppUtils::FailedShowMessage(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return;
+                OnOutOfScope(CoTaskMemFree(path););
                 m_scheme->choose(path);
                 if (job.action == Operation::Install) { AppendScheme("Interpreter selected."); return; }
             }

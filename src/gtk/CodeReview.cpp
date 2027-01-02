@@ -204,6 +204,8 @@ void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build,
     auto executable = executablePath(ec);
 #ifdef __APPLE__
     auto bundled = executable.parent_path().parent_path() / "Resources/cppcheck/cppcheck";
+    if (!g_file_test(bundled.c_str(), G_FILE_TEST_IS_EXECUTABLE))
+        bundled = executable.parent_path() / "RevPad.app/Contents/Resources/cppcheck/cppcheck";
 #else
     const auto bin = executable.parent_path();
     const auto enginePath = "libexec/revpad/cppcheck/cppcheck";

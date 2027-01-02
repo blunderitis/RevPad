@@ -297,7 +297,13 @@ void SCI_METHOD LexerAhk::Lex(Sci_PositionU startPos, Sci_Position length, int i
     }
     int  currentState = initStyle;
     int  nextState    = -1;
-    char currentWord[256];
+    char currentWord[256]{};
+    auto readWord = [&] {
+        if (sc.LengthCurrent() >= static_cast<Sci_Position>(sizeof(currentWord)))
+            currentWord[0] = 0;
+        else
+            sc.GetCurrent(currentWord, sizeof(currentWord));
+    };
 
     // True if in a continuation section
     bool bContinuationSection = (initStyle == AhkStyles::String);
@@ -429,7 +435,7 @@ void SCI_METHOD LexerAhk::Lex(Sci_PositionU startPos, Sci_Position length, int i
                     // Hotkey F2:: or remapping a::b
                     bIsHotkey = true;
                     // Check if it is a known key
-                    sc.GetCurrent(currentWord, sizeof(currentWord));
+                    readWord();
                     if (keysButtons.InList(currentWord))
                     {
                         sc.ChangeState(AhkStyles::WordKb);
@@ -536,7 +542,7 @@ void SCI_METHOD LexerAhk::Lex(Sci_PositionU startPos, Sci_Position length, int i
         {
             if (!wordChar.Contains(sc.ch))
             {
-                sc.GetCurrent(currentWord, sizeof(currentWord));
+                readWord();
                 HighlightKeyword(currentWord, sc);
                 if (strcmp(currentWord, "if") == 0)
                 {
@@ -550,7 +556,7 @@ void SCI_METHOD LexerAhk::Lex(Sci_PositionU startPos, Sci_Position length, int i
             if (sc.ch == '%')
             {
                 // End of variable reference
-                sc.GetCurrent(currentWord, sizeof(currentWord));
+                readWord();
                 if (variables.InList(currentWord))
                 {
                     sc.ChangeState(AhkStyles::VarRefKw);
@@ -675,7 +681,7 @@ void SCI_METHOD LexerAhk::Lex(Sci_PositionU startPos, Sci_Position length, int i
     // End of file: complete any pending changeState
     if (sc.state == AhkStyles::Identifier)
     {
-        sc.GetCurrent(currentWord, sizeof(currentWord));
+        readWord();
         HighlightKeyword(currentWord, sc);
     }
     else if (sc.state == AhkStyles::String && bInExprString)

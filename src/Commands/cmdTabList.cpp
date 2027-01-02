@@ -156,10 +156,11 @@ bool CCmdTabList::PopulateMenu(IUICollectionPtr& collection)
         if (count > 1)
         {
             wchar_t pathBuf[30] = {0};
-            PathCompactPathEx(pathBuf, CPathUtils::GetParentDirectory(tabInfo.path).c_str(), _countof(pathBuf), 0);
+            const auto parent = CPathUtils::GetParentDirectory(tabInfo.path);
+            const auto compact = PathCompactPathEx(pathBuf, parent.c_str(), _countof(pathBuf), 0);
             text = CStringUtils::Format(L"%s (%s)",
                                         tabInfo.title.c_str(),
-                                        pathBuf);
+                                        compact ? pathBuf : parent.c_str());
         }
         auto hr = CAppUtils::AddStringItem(collection, text.c_str(), -1, g_emptyIcon);
         // If we can't add one, assume we can't add any more so quit

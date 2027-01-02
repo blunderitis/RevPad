@@ -15,6 +15,7 @@
 // See <http://www.gnu.org/licenses/> for a copy of the full license text
 //
 #include "stdafx.h"
+#include "ControlText.h"
 #include "TabBar.h"
 #include "AppUtils.h"
 #include "Theme.h"
@@ -188,35 +189,22 @@ int CTabBar::InsertAfter(int index, const wchar_t *subTabName)
     return ret;
 }
 
-void CTabBar::GetTitle(int index, wchar_t *title, int titleLen) const
+static bool readTabTitle(HWND tabs, int index, std::wstring& title)
 {
-    TCITEM tci{};
-    tci.mask       = TCIF_TEXT;
-    tci.pszText    = title;
-    tci.cchTextMax = titleLen - 1;
-    TabCtrl_GetItem(*this, index, &tci);
+    return readControlText(title, [&](wchar_t* buffer, int capacity) {
+        TCITEM item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = buffer;
+        item.cchTextMax = capacity;
+        return TabCtrl_GetItem(tabs, index, &item) ? item.pszText : nullptr;
+    });
 }
 
 std::wstring CTabBar::GetTitle(int index) const
 {
-    wchar_t        buf[100] = {};
-    constexpr auto bufCount = _countof(buf);
-
-    TCITEM         tci{};
-    tci.mask          = TCIF_TEXT;
-    tci.pszText       = buf;
-    tci.cchTextMax    = bufCount - 1;
-    auto ret          = TabCtrl_GetItem(*this, index, &tci);
-    // In case buffer fills completely, ensure last character is terminated.
-    buf[bufCount - 1] = L'\0';
-    // Documentation suggests GetItem might not use our buffer
-    // or might null it out on error.
-    return (ret && tci.pszText != nullptr) ? buf : L"";
-}
-
-void CTabBar::GetCurrentTitle(wchar_t *title, int titleLen) const
-{
-    GetTitle(GetCurrentTabIndex(), title, titleLen);
+    std::wstring title;
+    readTabTitle(*this, index, title);
+    return title;
 }
 
 std::wstring CTabBar::GetCurrentTitle() const
@@ -1103,11 +1091,9 @@ void CTabBar::DrawItem(const LPDRAWITEMSTRUCT lpDrawItemStruct, float fraction) 
 
     GDIHelpers::FillSolidRect(lpDrawItemStruct->hDC, rItem.left, rItem.top, rItem.right, rItem.bottom, crFill);
 
-    wchar_t buf[256] = {0};
+    auto title = GetTitle(static_cast<int>(lpDrawItemStruct->itemID));
     TC_ITEM tci{};
-    tci.mask       = TCIF_TEXT | TCIF_IMAGE;
-    tci.pszText    = buf;
-    tci.cchTextMax = _countof(buf) - 2;
+    tci.mask = TCIF_IMAGE;
     TabCtrl_GetItem(*this, lpDrawItemStruct->itemID, &tci);
 
     COLORREF textColor = 0;
@@ -1206,7 +1192,7 @@ void CTabBar::DrawItem(const LPDRAWITEMSTRUCT lpDrawItemStruct, float fraction) 
         DrawText(dc, mark.kind == L'?' ? L"New" : &mark.kind, mark.kind == L'?' ? 3 : 1, &badge, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         SetTextColor(dc, previous);
     }
-    ::DrawText(lpDrawItemStruct->hDC, buf, -1, &rItem, DT_SINGLELINE | DT_MODIFYSTRING | DT_END_ELLIPSIS | DT_NOPREFIX | DT_CENTER | DT_VCENTER);
+    ::DrawText(lpDrawItemStruct->hDC, title.c_str(), -1, &rItem, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX | DT_CENTER | DT_VCENTER);
     if (bSelected)
         SelectObject(lpDrawItemStruct->hDC, oldFont);
 }
@@ -1257,49 +1243,41 @@ void CTabBar::ExchangeItemData(POINT point)
 
         if (nTab != m_nTabDragged)
         {
-            // 1. set to focus
+            // Read all titles and IDs before changing the control.
+            const int direction = m_nTabDragged < nTab ? 1 : -1;
+            struct Tab
+            {
+                TCITEM item{};
+                std::wstring title;
+            };
+            std::vector<Tab> tabs;
+            for (int i = m_nTabDragged;; i += direction)
+            {
+                auto& tab = tabs.emplace_back();
+                if (!readTabTitle(*this, i, tab.title)) return;
+                tab.item.mask = TCIF_IMAGE | TCIF_PARAM;
+                if (!TabCtrl_GetItem(*this, i, &tab.item)) return;
+                if (i == nTab) break;
+            }
+            auto assign = [&](size_t destination, size_t source) {
+                auto& tab = tabs[source];
+                tab.item.mask |= TCIF_TEXT;
+                tab.item.pszText = tab.title.data();
+                const int index = m_nTabDragged + static_cast<int>(destination) * direction;
+                return TabCtrl_SetItem(*this, index, &tab.item) != FALSE;
+            };
+            for (size_t i = 0; i < tabs.size(); ++i)
+            {
+                if (assign(i, (i + 1) % tabs.size())) continue;
+                while (i > 0)
+                {
+                    --i;
+                    assign(i, i);
+                }
+                return;
+            }
+
             TabCtrl_SetCurSel(*this, nTab);
-
-            // 2. shift their data, and insert the source
-            TCITEM itemDataNDraggedTab{}, itemDataShift{};
-            itemDataNDraggedTab.mask = itemDataShift.mask = TCIF_IMAGE | TCIF_TEXT | TCIF_PARAM;
-            constexpr int stringSize                      = 256;
-            wchar_t       str1[stringSize]                = {};
-            wchar_t       str2[stringSize]                = {};
-
-            itemDataNDraggedTab.pszText                   = str1;
-            itemDataNDraggedTab.cchTextMax                = (stringSize);
-
-            itemDataShift.pszText                         = str2;
-            itemDataShift.cchTextMax                      = (stringSize);
-
-            bool ok                                       = TabCtrl_GetItem(*this, m_nTabDragged, &itemDataNDraggedTab) != FALSE;
-            APPVERIFY(ok);
-
-            if (m_nTabDragged > nTab)
-            {
-                for (int i = m_nTabDragged; i > nTab; i--)
-                {
-                    ok = TabCtrl_GetItem(*this, i - 1, &itemDataShift) != FALSE;
-                    APPVERIFY(ok);
-                    ok = TabCtrl_SetItem(*this, i, &itemDataShift) != FALSE;
-                    APPVERIFY(ok);
-                }
-            }
-            else
-            {
-                for (int i = m_nTabDragged; i < nTab; i++)
-                {
-                    ok = TabCtrl_GetItem(*this, i + 1, &itemDataShift) != FALSE;
-                    APPVERIFY(ok);
-                    ok = TabCtrl_SetItem(*this, i, &itemDataShift) != FALSE;
-                    APPVERIFY(ok);
-                }
-            }
-            ok = TabCtrl_SetItem(*this, nTab, &itemDataNDraggedTab) != FALSE;
-            APPVERIFY(ok);
-
-            // 3. update the current index
             m_nTabDragged = nTab;
 
             TBHDR nmHdr{};

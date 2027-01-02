@@ -1,4 +1,5 @@
 #include "../../src/WindowsEncoding.h"
+#include "../../src/ControlText.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -12,12 +13,37 @@ static std::string readBytes(const fs::path& path)
 
 int wmain()
 {
+    const std::wstring longTitle = std::wstring(1200, L'a') + L".cpp";
+    std::wstring title;
+    assert(readControlText(title, [&](wchar_t* buffer, int capacity) {
+        return lstrcpynW(buffer, longTitle.c_str(), capacity);
+    }) && title == longTitle);
+    assert(!readControlText(title, [](wchar_t*, int) -> const wchar_t* { return nullptr; }));
+    assert(title == longTitle);
     const fs::path path = fs::temp_directory_path() / (L"RevPad-write-" + std::to_wstring(GetCurrentProcessId()));
     const auto save = [&](std::string_view text, int encoding) {
         return WindowsFile::Replace(path.wstring(), [&](HANDLE handle) {
             return WindowsEncoding::Encode(handle, text, encoding, true, 16);
         });
     };
+    assert(!save("original", CP_UTF8));
+    std::string digest;
+    assert(!WindowsFile::Replace(path.wstring(), [](HANDLE output) {
+        return WindowsEncoding::Encode(output, "original", CP_UTF8, true, 16);
+    }, nullptr, {}, &digest));
+    assert(digest.size() == 64);
+    const auto timestamp = fs::last_write_time(path);
+    assert(!save("external", CP_UTF8));
+    fs::last_write_time(path, timestamp);
+    WIN32_FILE_ATTRIBUTE_DATA changed{};
+    assert(GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &changed));
+    const auto replacement = readBytes(path);
+    std::string currentDigest;
+    assert(!WindowsFile::readRevision(path.wstring(), currentDigest));
+    assert(currentDigest != digest && !WindowsFile::checkRevision(path.wstring(), currentDigest));
+    assert(WindowsFile::Replace(path.wstring(), [](HANDLE) -> DWORD { return ERROR_SUCCESS; },
+                                &changed.ftLastWriteTime, digest) == ERROR_REVISION_MISMATCH);
+    assert(readBytes(path) == replacement);
     assert(!save("original", CP_UTF8));
     const auto original = readBytes(path);
     assert(original == "\xef\xbb\xbforiginal");

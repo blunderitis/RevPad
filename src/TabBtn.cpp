@@ -115,8 +115,8 @@ LRESULT CALLBACK CTabBtn::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam, LPA
                     ::SetTextColor(hdc, CTheme::Instance().GetThemeColor(m_textcolor));
                 else
                     ::SetTextColor(hdc, CTheme::Instance().GetThemeColor(::GetSysColor(COLOR_BTNTEXT)));
-                wchar_t buf[20]; // we don't handle big texts in these buttons because they're meant to be very small
-                ::GetWindowText(hwnd, buf, _countof(buf));
+                wchar_t buf[20]{}; // we don't handle big texts in these buttons because they're meant to be very small
+                if (!::GetWindowText(hwnd, buf, _countof(buf))) buf[0] = 0;
 
                 HGDIOBJ hOldFont = SelectObject(hdc, m_hFont);
                 ::DrawText(hdc, buf, -1, &rect, DT_CENTER | DT_SINGLELINE | DT_VCENTER);

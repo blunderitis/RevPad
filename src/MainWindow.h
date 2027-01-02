@@ -319,7 +319,7 @@ private:
     std::unique_ptr<_IMAGELIST, HimagelistDeleter> m_tabBarImageList;
     void RestoreDrafts();
     bool SnapshotDraft(DocID id);
-    void ForgetDraft(DocID id);
+    bool ForgetDraft(DocID id);
     std::set<DocID> m_pendingDrafts;
     std::map<DocID, std::unique_ptr<DraftFile>> m_drafts;
     CScintillaWnd                                  m_scratchEditor;

@@ -78,12 +78,13 @@ std::vector<std::wstring> searchPatterns(const std::wstring& patterns)
 
 std::wstring GetHomeFolder()
 {
-    std::wstring homeFolder;
-    size_t       requiredSize     = 0;
-    wchar_t      hd[MAX_PATH + 1] = {};
-    if (_wgetenv_s(&requiredSize, hd, L"USERPROFILE") == 0)
-        homeFolder = hd;
-    return homeFolder;
+    const auto count = GetEnvironmentVariableW(L"USERPROFILE", nullptr, 0);
+    if (!count) return {};
+    std::wstring folder(count, L'\0');
+    const auto used = GetEnvironmentVariableW(L"USERPROFILE", folder.data(), count);
+    if (!used || used >= count) return {};
+    folder.resize(used);
+    return folder;
 }
 
 }; // unnamed namespace

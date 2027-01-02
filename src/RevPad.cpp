@@ -598,7 +598,15 @@ int bpMain(HINSTANCE hPrevInstance, LPCTSTR lpCmdLine, int nCmdShow, bool bAlrea
         if (!parser->HasVal(L"stamp") ||
             swscanf_s(parser->GetVal(L"stamp"), L"%lu-%lu", &stamp.dwHighDateTime, &stamp.dwLowDateTime) != 2)
             return ERROR_INVALID_PARAMETER;
-        return static_cast<int>(WindowsFile::Install(parser->GetVal(L"path"), parser->GetVal(L"savepath"), &stamp));
+        std::string baseline;
+        if (parser->HasVal(L"digest"))
+        {
+            std::wstring_view value(parser->GetVal(L"digest"));
+            if (value.size() != 64 || value.find_first_not_of(L"0123456789abcdef") != value.npos)
+                return ERROR_INVALID_PARAMETER;
+            for (auto digit : value) baseline.push_back(static_cast<char>(digit));
+        }
+        return static_cast<int>(WindowsFile::Install(parser->GetVal(L"path"), parser->GetVal(L"savepath"), &stamp, baseline));
     }
 
     auto mainWindow = std::make_unique<CMainWindow>(g_hRes);

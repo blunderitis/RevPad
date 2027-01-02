@@ -17,6 +17,7 @@
 
 #include "stdafx.h"
 #include "MainWindow.h"
+#include "WindowsRevision.h"
 #include "Whitespace.h"
 #include "SchemeEditor.h"
 #include "Review/Editor.h"
@@ -100,6 +101,7 @@ bool CMainWindow::SnapshotDraft(DocID id)
     DraftOrigin origin;
     origin.path = doc.m_path.empty() ? draft->detachedPath : doc.m_path;
     origin.writeTime = doc.m_lastWriteTime;
+    origin.digest = doc.m_diskDigest;
     origin.encoding = doc.m_encoding;
     origin.encodingSaving = doc.m_encodingSaving;
     origin.eol = static_cast<int>(doc.m_format);
@@ -112,16 +114,21 @@ bool CMainWindow::SnapshotDraft(DocID id)
     return bytes && draft->Write({bytes, static_cast<size_t>(length)}, origin);
 }
 
-void CMainWindow::ForgetDraft(DocID id)
+bool CMainWindow::ForgetDraft(DocID id)
 {
-    m_pendingDrafts.erase(id);
     auto draft = m_drafts.find(id);
     if (draft != m_drafts.end())
     {
-        if (draft->second)
-            draft->second->Remove();
+        if (draft->second && !draft->second->Remove())
+        {
+            MessageBoxW(*this, L"Could not remove the recovery copy. The tab will stay open so you can retry.",
+                        L"RevPad recovery", MB_ICONWARNING);
+            return false;
+        }
         m_drafts.erase(draft);
     }
+    m_pendingDrafts.erase(id);
+    return true;
 }
 
 void CMainWindow::RestoreDrafts()
@@ -140,22 +147,30 @@ void CMainWindow::RestoreDrafts()
             continue;
         bool attached = false;
         WIN32_FILE_ATTRIBUTE_DATA disk{};
-        if (!origin.path.empty() && !origin.detached &&
+        if (!origin.path.empty() && !origin.detached && !origin.digest.empty() &&
             GetFileAttributesExW(origin.path.c_str(), GetFileExInfoStandard, &disk) &&
             !(disk.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) &&
             CompareFileTime(&origin.writeTime, &disk.ftLastWriteTime) == 0)
         {
+            const bool alreadyOpen = m_docManager.GetIdForPath(origin.path).IsValid();
             const int tab = OpenFile(origin.path.c_str(), OpenFlags::IgnoreIfMissing);
-            if (tab >= 0)
+            if (tab >= 0 && tab == m_tabBar.GetCurrentTabIndex())
             {
                 const auto& original = m_docManager.GetDocumentFromID(m_tabBar.GetIDFromIndex(tab));
-                attached = !original.m_bIsDirty && !original.m_bNeedsSaving && !original.m_bIsReadonly &&
-                           !original.m_bIsWriteProtected && CompareFileTime(&original.m_lastWriteTime, &origin.writeTime) == 0;
+                attached = original.m_diskDigest == origin.digest && !original.m_bIsDirty &&
+                           !original.m_bNeedsSaving && !original.m_bIsReadonly && !original.m_bIsWriteProtected &&
+                           CompareFileTime(&original.m_lastWriteTime, &origin.writeTime) == 0 &&
+                           (!alreadyOpen || WindowsFile::checkRevision(origin.path, origin.digest) == ERROR_SUCCESS);
             }
         }
         if (!attached)
+        {
+            const auto previous = m_tabBar.GetCurrentTabId();
             OpenNewTab();
+            if (m_tabBar.GetCurrentTabId() == previous) continue;
+        }
         auto id = m_tabBar.GetCurrentTabId();
+        if (!m_docManager.HasDocumentID(id)) continue;
         auto& doc = m_docManager.GetModDocumentFromID(id);
         auto& sci = m_editor.Scintilla();
         if (!origin.path.empty())
@@ -528,6 +543,7 @@ bool CMainWindow::OpenFileAs(const std::wstring& tempPath, const std::wstring& r
         return false;
     auto& doc = m_docManager.GetModDocumentFromID(docID);
     doc.m_path            = CPathUtils::GetLongPathname(realpath);
+    doc.m_diskDigest.clear();
     doc.m_bIsDirty        = bModified;
     doc.m_bNeedsSaving    = bModified;
     m_docManager.UpdateFileTime(doc, true);
@@ -791,9 +807,11 @@ bool CMainWindow::HandleCopyDataMoveTab(const COPYDATASTRUCT& cds)
     FILETIME stamp{};
     input >> std::noskipws;
     auto field = [&](auto& value) { return (input >> value) && input.get() == L'*'; };
-    std::wstring content;
+    std::wstring content, digest;
     if (!field(encoding) || !field(saving) || !field(bom) || !field(savingBom) ||
-        !field(stamp.dwHighDateTime) || !field(stamp.dwLowDateTime) || !std::getline(input, content, L'*'))
+        !field(stamp.dwHighDateTime) || !field(stamp.dwLowDateTime) ||
+        !std::getline(input, digest, L'*') || (!digest.empty() && digest.size() != 64) ||
+        digest.find_first_not_of(L"0123456789abcdef") != digest.npos || !std::getline(input, content, L'*'))
         return false;
     auto pos = readTabState(input, UndoText::decode);
     if (!pos)
@@ -820,6 +838,7 @@ bool CMainWindow::HandleCopyDataMoveTab(const COPYDATASTRUCT& cds)
     moved.m_bHasBOM = bom;
     moved.m_bHasBOMSaving = savingBom;
     moved.m_lastWriteTime = stamp;
+    for (auto digit : digest) moved.m_diskDigest.push_back(static_cast<char>(digit));
     pos->m_undoData.content = CUnicodeUtils::StdGetUTF8(content);
     m_editor.RestoreCurrentPos(*pos);
     UpdateStatusBar(true);
@@ -895,6 +914,7 @@ void CMainWindow::SendTabToWindow(DocID id, HWND target)
            << (doc.m_bIsDirty || doc.m_bNeedsSaving ? L"1*" : L"0*")
            << doc.m_encoding << L'*' << doc.m_encodingSaving << L'*' << doc.m_bHasBOM << L'*' << doc.m_bHasBOMSaving << L'*'
            << doc.m_lastWriteTime.dwHighDateTime << L'*' << doc.m_lastWriteTime.dwLowDateTime << L'*'
+           << std::wstring(doc.m_diskDigest.begin(), doc.m_diskDigest.end()) << L'*'
            << CUnicodeUtils::StdGetUnicode(pos.m_undoData.content) << L'*'
            << pos.m_nFirstVisibleLine << L'*' << pos.m_nWrapLineOffset << L'*'
            << pos.m_nStartPos << L'*' << pos.m_nEndPos << L'*' << pos.m_xOffset << L'*'

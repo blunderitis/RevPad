@@ -95,9 +95,7 @@ public:
     void             SelectChanging(int index) const;
     void             SelectChange(int index) const;
     void             ActivateAt(int index) const;
-    void             GetTitle(int index, wchar_t *title, int titleLen) const;
     std::wstring     GetTitle(int index) const;
-    void             GetCurrentTitle(wchar_t *title, int titleLen) const;
     std::wstring     GetCurrentTitle() const;
     void             SetCurrentTitle(LPCTSTR title);
     void             SetTitle(int index, LPCTSTR title);

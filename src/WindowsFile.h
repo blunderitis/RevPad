@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <objbase.h>
+#include "WindowsRevision.h"
 #include <string>
 #include <string_view>
 
@@ -19,7 +20,8 @@ inline DWORD Write(HANDLE file, const void* data, DWORD size)
 // Keep the staging file on the same volume. Never truncate the destination,
 // including when the privileged helper is the process doing the replacement.
 template<class Encode>
-DWORD Replace(const std::wstring& path, Encode encode, const FILETIME* expected = nullptr)
+DWORD Replace(const std::wstring& path, Encode encode, const FILETIME* expected = nullptr,
+              std::string_view baseline = {}, std::string* writtenDigest = nullptr)
 {
     WIN32_FILE_ATTRIBUTE_DATA original{};
     const bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &original) != FALSE;
@@ -41,7 +43,7 @@ DWORD Replace(const std::wstring& path, Encode encode, const FILETIME* expected 
     if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, id, _countof(id)))
         return ERROR_CANNOT_MAKE;
     const auto temp = path.substr(0, path.find_last_of(L"\\/") + 1) + id + L".tmp";
-    HANDLE handle = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE handle = CreateFileW(temp.c_str(), GENERIC_WRITE | GENERIC_READ, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle == INVALID_HANDLE_VALUE)
         return GetLastError();
     DWORD error;
@@ -55,9 +57,16 @@ DWORD Replace(const std::wstring& path, Encode encode, const FILETIME* expected 
     }
     if (!error && !FlushFileBuffers(handle))
         error = GetLastError();
+    std::string stagedDigest;
+    if (!error && writtenDigest)
+    {
+        if (!SetFilePointerEx(handle, {}, nullptr, FILE_BEGIN)) error = GetLastError();
+        else error = digest(handle, stagedDigest);
+    }
     if (!CloseHandle(handle) && !error)
         error = GetLastError();
 
+    if (!error && exists) error = checkRevision(path, baseline);
     if (!error && exists)
     {
         WIN32_FILE_ATTRIBUTE_DATA current{};
@@ -74,10 +83,12 @@ DWORD Replace(const std::wstring& path, Encode encode, const FILETIME* expected 
         error = GetLastError();
     if (error)
         DeleteFileW(temp.c_str());
+    else if (writtenDigest)
+        writtenDigest->swap(stagedDigest);
     return error;
 }
 
-inline DWORD Install(const wchar_t* source, const wchar_t* destination, const FILETIME* expected)
+inline DWORD Install(const wchar_t* source, const wchar_t* destination, const FILETIME* expected, std::string_view baseline = {})
 {
     HANDLE input = CreateFileW(source, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (input == INVALID_HANDLE_VALUE)
@@ -94,7 +105,7 @@ inline DWORD Install(const wchar_t* source, const wchar_t* destination, const FI
             if (const auto error = Write(output, bytes, count))
                 return error;
         }
-    }, expected);
+    }, expected, baseline);
     CloseHandle(input);
     return result;
 }

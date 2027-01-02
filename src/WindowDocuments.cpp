@@ -18,6 +18,7 @@
 #include "stdafx.h"
 #include "MainWindow.h"
 #include "Whitespace.h"
+#include "SaveEdits.h"
 #include "WindowsEncoding.h"
 #include "FormatMessageWrapper.h"
 #include "SchemeEditor.h"
@@ -168,25 +169,6 @@ static bool ShowFileSaveDialog(HWND hParentWnd, const std::wstring& title, const
     return true;
 }
 
-static bool PrepareSave(Scintilla::ScintillaCall& editor, const CDocument& doc)
-{
-    if (!doc.m_bTrimBeforeSave && !doc.m_bEnsureNewlineAtEnd)
-        return true;
-    if (editor.ReadOnly()) return false;
-    editor.BeginUndoAction();
-    OnOutOfScope(editor.EndUndoAction());
-    if (doc.m_bTrimBeforeSave)
-        editWhitespace(editor, WhitespaceEdit::TrimDocument);
-    const auto length = editor.Length();
-    if (doc.m_bEnsureNewlineAtEnd && length > 0 && editor.CharAt(length - 1) != '\r' && editor.CharAt(length - 1) != '\n')
-    {
-        const std::string_view newline = doc.m_format == EOLFormat::Win_Format ? "\r\n" :
-                                         doc.m_format == EOLFormat::Mac_Format ? "\r" : "\n";
-        editor.AppendText(newline.size(), newline.data());
-    }
-    return editor.Status() == Scintilla::Status::Ok;
-}
-
 bool CMainWindow::SaveCurrentTab(bool bSaveAs /* = false */)
 {
     auto docID = m_tabBar.GetCurrentTabId();
@@ -263,16 +245,41 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs, bool overwrite)
         if (!isActiveTab) editor.SetDocPointer(target);
         OnOutOfScope(if (!isActiveTab) editor.SetDocPointer(nullptr););
         if (editor.DocPointer() != target) return false;
-        auto pending = doc;
+        CDocument pending;
         pending.m_path = destination;
-        if (bSaveAs || overwrite)
-            CDocumentManager::UpdateFileTime(pending, false);
-        else if (m_docManager.HasFileChanged(docID) != DocModifiedState::Unmodified)
+        pending.m_encoding = doc.m_encoding;
+        pending.m_encodingSaving = doc.m_encodingSaving;
+        pending.m_bHasBOM = doc.m_bHasBOM;
+        pending.m_bHasBOMSaving = doc.m_bHasBOMSaving;
+        pending.m_lastWriteTime = doc.m_lastWriteTime;
+        pending.m_diskDigest = doc.m_diskDigest;
+        const bool unknownRevision = doc.m_diskDigest.empty() &&
+            (doc.m_lastWriteTime.dwHighDateTime || doc.m_lastWriteTime.dwLowDateTime);
+        if (bSaveAs || overwrite || unknownRevision ||
+            m_docManager.HasFileChanged(docID) != DocModifiedState::Unmodified)
         {
-            if (MessageBoxW(*this, L"The file changed on disk. Overwrite the disk version?", destination.c_str(),
-                            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES || !stillOpen())
-                return false;
-            CDocumentManager::UpdateFileTime(pending, false);
+            // Pin the destination selected for overwrite through staging and elevation.
+            pending.m_diskDigest.clear();
+            pending.m_lastWriteTime = {};
+            if (CDocumentManager::UpdateFileTime(pending, false))
+            {
+                if (auto error = WindowsFile::readRevision(destination, pending.m_diskDigest))
+                {
+                    CFormatMessageWrapper message(error);
+                    MessageBoxW(*this, message, destination.c_str(), MB_ICONERROR);
+                    return false;
+                }
+            }
+            if (!bSaveAs && !overwrite)
+            {
+                const auto revision = m_overlayVersion;
+                const auto undo = editor.UndoCurrent();
+                if (MessageBoxW(*this, L"The file changed on disk. Overwrite the disk version?", destination.c_str(),
+                                MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES ||
+                    !stillOpen() || doc.m_path != originalPath || editor.DocPointer() != target ||
+                    editor.UndoCurrent() != undo || m_overlayVersion != revision)
+                    return false;
+            }
         }
         editor.SetStatus(Scintilla::Status::Ok);
         if (editor.DocPointer() != target) return false;
@@ -301,10 +308,37 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs, bool overwrite)
             MessageBoxW(*this, message, destination.c_str(), MB_ICONERROR);
             return false;
         }
-        if (editor.DocPointer() != target || !PrepareSave(editor, doc)) return false;
-        bool bTabMoved = false;
-        if (!m_docManager.SaveFile(*this, pending, bTabMoved) || !stillOpen())
+        if (editor.DocPointer() != target) return false;
+        const auto undo = editor.UndoCurrent();
+        const auto revision = m_overlayVersion;
+        SaveEdits edits;
+        std::string contents;
+        try
+        {
+            contents = editor.StringOfRange({0, length});
+            if (contents.size() != static_cast<size_t>(length)) return false;
+            if (doc.m_bTrimBeforeSave || doc.m_bEnsureNewlineAtEnd)
+            {
+                if (editor.ReadOnly()) return false;
+                edits = prepareSaveText(contents, doc.m_bTrimBeforeSave, doc.m_bEnsureNewlineAtEnd,
+                                        toEolMode(doc.m_format), editor);
+            }
+        }
+        catch (const std::exception&)
+        {
+            MessageBoxW(*this, L"Could not prepare the document for saving.", destination.c_str(), MB_ICONERROR);
             return false;
+        }
+        if (editor.Status() != Scintilla::Status::Ok || !m_docManager.SaveContents(*this, pending, contents))
+            return false;
+        if (!stillOpen() || doc.m_path != originalPath || editor.DocPointer() != target ||
+            editor.UndoCurrent() != undo || editor.Length() != length || (isActiveTab && m_overlayVersion != revision))
+            return false;
+        edits.apply(editor);
+        if (editor.Status() != Scintilla::Status::Ok || editor.Length() != static_cast<Scintilla::Position>(contents.size()))
+            return false;
+        editor.SetSavePoint();
+        doc.m_diskDigest = std::move(pending.m_diskDigest);
         doc.m_path = destination;
         doc.m_bDoSaveAs = false;
         doc.m_encoding = pending.m_encoding;
@@ -317,8 +351,6 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs, bool overwrite)
             CMRU::Instance().AddPath(destination);
             m_tabBar.SetTitle(m_tabBar.GetIndexFromID(docID), CPathUtils::GetFileName(destination).c_str());
         }
-        ForgetDraft(docID);
-
         if (CPathUtils::PathCompare(CIniSettings::Instance().GetIniPath(), doc.m_path) == 0)
             CIniSettings::Instance().Reload();
 
@@ -343,7 +375,6 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs, bool overwrite)
             m_tabBar.SetCurrentTitle(sFileName.c_str());
             UpdateCaptionBar();
             UpdateStatusBar(true);
-            m_editor.Scintilla().SetSavePoint();
             m_editor.EnableChangeHistory();
             try { Review::saveNotePositions(m_editor.Scintilla(), m_review, doc.m_path); }
             catch (const std::exception& e) { MessageBoxW(*this, Wide(e.what()).c_str(), L"Review Notes", MB_ICONWARNING); }
@@ -355,6 +386,8 @@ bool CMainWindow::SaveDoc(DocID docID, bool bSaveAs, bool overwrite)
             ResizeChildWindows();
         }
         m_gitRefreshNeeded = true;
+        ForgetDraft(docID);
+        if (!stillOpen()) return true;
         if (doc.m_saveCallback) doc.m_saveCallback();
         CCommandHandler::Instance().OnDocumentSave(docID, bSaveAs);
     }
@@ -493,7 +526,7 @@ void CMainWindow::UpdateStatusBar(bool bEverything)
     auto    sSelections         = formatNum(m_editor.Scintilla().Selections());
 
     wchar_t readableLength[100] = {0};
-    StrFormatByteSize(lengthInBytes, readableLength, _countof(readableLength));
+    const auto* formattedLength = StrFormatByteSize(lengthInBytes, readableLength, _countof(readableLength));
 
     auto numberColor = 0x600000;
     if (CTheme::Instance().IsHighContrastModeDark())
@@ -507,7 +540,7 @@ void CMainWindow::UpdateStatusBar(bool bEverything)
         m_statusBar.SetPart(STATUSBAR_CUR_POS,
                             text,
                             shortText,
-                            CStringUtils::Format(rsStatusTTDocSize, lengthInBytes, readableLength, sLineCount.c_str()),
+                            CStringUtils::Format(rsStatusTTDocSize, lengthInBytes, formattedLength ? formattedLength : L"?", sLineCount.c_str()),
                             200,
                             130,
                             0,
@@ -711,8 +744,8 @@ bool CMainWindow::CloseTab(int closingTabIndex, bool force /* = false */, bool q
         m_pendingDrafts.erase(closingTabId);
         m_drafts.erase(closingTabId);
     }
-    else
-        ForgetDraft(closingTabId);
+    else if (!ForgetDraft(closingTabId))
+        return false;
     CCommandHandler::Instance().OnDocumentClose(closingTabId);
     // Prefer to remove the document after the tab has gone as it supports it
     // and deletion causes events that may expect it to be there.
@@ -797,6 +830,7 @@ bool CMainWindow::CloseAllTabs(bool quitting)
         const auto closingId    = m_tabBar.GetIDFromIndex(closingIndex);
         if (discard.contains(closingId))
         {
+            if (!ForgetDraft(closingId)) return false;
             auto& doc = m_docManager.GetModDocumentFromID(closingId);
             doc.m_bIsDirty = doc.m_bNeedsSaving = false;
         }
@@ -1229,7 +1263,6 @@ bool CMainWindow::ReloadTab(int tab, int encoding, bool dueToOutsideChanges)
     docReload.m_saveCallback      = doc.m_saveCallback;
     auto lang                     = doc.GetLanguage();
     doc                           = docReload;
-    ForgetDraft(docID);
     editor->SetupLexerForLang(lang);
     doc.SetLanguage(lang);
     editor->RestoreCurrentPos(docReload.m_position);
@@ -1256,6 +1289,7 @@ bool CMainWindow::ReloadTab(int tab, int encoding, bool dueToOutsideChanges)
     }
     // refresh the file tree
     m_fileTree.SetPath(m_fileTree.GetPath(), !dueToOutsideChanges);
+    ForgetDraft(docID);
 
     return true;
 }

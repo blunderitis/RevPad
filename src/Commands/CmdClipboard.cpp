@@ -38,8 +38,7 @@ std::string              ClipboardBase::GetHtmlSelection() const
     std::string sHtmlFragment;
     int         style       = 0;
 
-    char        fontBuf[40] = {0};
-    Scintilla().StyleGetFont(0, fontBuf);
+    auto font = Scintilla().StyleGetFont(0);
     int      fontSize   = static_cast<int>(Scintilla().StyleGetSize(0));
     bool     bold       = !!Scintilla().StyleGetBold(0);
     bool     italic     = !!Scintilla().StyleGetItalic(0);
@@ -64,7 +63,7 @@ std::string              ClipboardBase::GetHtmlSelection() const
         }
     }
     std::string styleHtml = CStringUtils::Format("<pre style=\"font-family:%s;font-size:%dpt;font-weight:%s;font-style:%s;text-decoration:%s;color:#%06x;background:#%06x;\">",
-                                                 fontBuf, fontSize, bold ? "bold" : "normal", italic ? "italic" : "normal", underlined ? "underline" : "none",
+                                                 font.c_str(), fontSize, bold ? "bold" : "normal", italic ? "italic" : "normal", underlined ? "underline" : "none",
                                                  GetRValue(fore) << 16 | GetGValue(fore) << 8 | GetBValue(fore),
                                                  GetRValue(back) << 16 | GetGValue(back) << 8 | GetBValue(back));
     sHtmlFragment += styleHtml;
@@ -83,15 +82,14 @@ std::string              ClipboardBase::GetHtmlSelection() const
             selEnd       = static_cast<int>(Scintilla().LineEndPosition(curLine));
         }
 
-        int p = selStart;
-        do
+        for (auto p = selStart; p < selEnd; ++p)
         {
             int s = static_cast<int>(Scintilla().StyleIndexAt(p));
             if (s != style)
             {
                 if (spanSet)
                     sHtmlFragment += "</span>";
-                Scintilla().StyleGetFont(s, fontBuf);
+                font = Scintilla().StyleGetFont(s);
                 fontSize   = static_cast<int>(Scintilla().StyleGetSize(s));
                 bold       = !!Scintilla().StyleGetBold(s);
                 italic     = !!Scintilla().StyleGetItalic(s);
@@ -116,7 +114,7 @@ std::string              ClipboardBase::GetHtmlSelection() const
                     }
                 }
                 styleHtml = CStringUtils::Format("<span style=\"font-family:%s;font-size:%dpt;font-weight:%s;font-style:%s;text-decoration:%s;color:#%06x;background:#%06x;\">",
-                                                 fontBuf, fontSize, bold ? "bold" : "normal", italic ? "italic" : "normal", underlined ? "underline" : "none",
+                                                 font.c_str(), fontSize, bold ? "bold" : "normal", italic ? "italic" : "normal", underlined ? "underline" : "none",
                                                  GetRValue(fore) << 16 | GetGValue(fore) << 8 | GetBValue(fore),
                                                  GetRValue(back) << 16 | GetGValue(back) << 8 | GetBValue(back));
                 sHtmlFragment += styleHtml;
@@ -147,13 +145,13 @@ std::string              ClipboardBase::GetHtmlSelection() const
                     break;
             }
             sHtmlFragment += cs;
-            ++p;
-        } while (p < selEnd);
+        }
         sHtmlFragment += "\r\n";
     }
-    sHtmlFragment += "</span></pre>";
+    if (spanSet) sHtmlFragment += "</span>";
+    sHtmlFragment += "</pre>";
 
-    std::string header    = "Version:0.9\r\nStartHTML:<<<<<<<1\r\nEndHTML:<<<<<<<2\r\nStartFragment:<<<<<<<3\r\nEndFragment:<<<<<<<4\r\nStartSelection:<<<<<<<3\r\nEndSelection:<<<<<<<3\r\n";
+    std::string header    = "Version:0.9\r\nStartHTML:<<<<<<<1\r\nEndHTML:<<<<<<<2\r\nStartFragment:<<<<<<<3\r\nEndFragment:<<<<<<<4\r\nStartSelection:<<<<<<<3\r\nEndSelection:<<<<<<<4\r\n";
     std::string pre       = "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0 Transitional//EN\">\r\n<HTML><HEAD></HEAD>\r\n<BODY>\r\n<!--StartFragment-->";
     std::string post      = "<!--EndFragment--></BODY></HTML>";
 

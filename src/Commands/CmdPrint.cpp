@@ -114,8 +114,9 @@ void CCmdPrint::Print(bool bShowDlg) const
                              - GetDeviceCaps(hdc, VERTRES) // printable height
                              - rectPhysMargins.top;        // right unprintable margin
 
-    wchar_t localeInfo[3];
-    GetLocaleInfo(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, localeInfo, 3);
+    wchar_t localeInfo[3]{};
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, localeInfo, _countof(localeInfo)))
+        localeInfo[0] = L'0';
     // Metric system. '1' is US System
     int  defaultMargin = localeInfo[0] == '0' ? 2540 : 1000;
     RECT pagesetupMargin{};

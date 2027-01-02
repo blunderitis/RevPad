@@ -20,6 +20,7 @@
 #include "Document.h"
 #include <map>
 #include <memory>
+#include <string_view>
 
 enum class DocModifiedState
 {
@@ -108,14 +109,15 @@ public:
 
     CDocument         LoadFile(HWND hWnd, const std::wstring& path, int encoding, bool createIfMissing,
                                const LoadSettings& settings = LoadSettings::Read());
-    bool              SaveFile(HWND hWnd, CDocument& doc, bool& bTabMoved) const;
+    bool              SaveContents(HWND hWnd, CDocument& doc, std::string_view contents) const;
     bool              SaveFile(HWND hWnd, CDocument& doc, const std::wstring& path) const;
     static bool       UpdateFileTime(CDocument& doc, bool bIncludeReadonly);
     DocModifiedState  HasFileChanged(DocID id) const;
     std::vector<char> ReadNewData(CDocument& doc);
 
 private:
-    DWORD WriteDocument(const std::wstring& path, const CDocument& doc, const FILETIME* expected) const;
+    DWORD WriteDocument(const std::wstring& path, const CDocument& doc, const FILETIME* expected,
+                        std::string_view contents, std::string* writtenDigest = nullptr) const;
 
 private:
     // A /wait request belongs to an open tab, not a copy of its contents.

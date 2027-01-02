@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- On Linux and macOS, Move to Trash is disabled for files awaiting their first save. Reopening an unavailable tab keeps it available for retry, and separate instances keep each session together with its undo history.
+- Recovery reads drafts individually. Linux and macOS scan up to 1,024 drafts at startup, limit recovery to 256 MiB, leave skipped drafts on disk and report session-save failures before exit. On Windows, recovery copies without a matching disk fingerprint open separately.
+- Windows now checks file contents before replacing a saved document, preserves whitespace and undo history on failed saves, and reports failures to remove recovery copies.
+- Windows handles long tab titles, font names and paths more reliably. Script character reads support multibyte text.
+- Folder search previews and compiler diagnostics limit long results. Language server headers use the same size limits across platforms.
 - Saving a file as administrator on Windows no longer reports an error after the file was saved.
 - On Windows, tabs with accented letters, emoji or other non-ASCII text in their undo history can be moved to another window. Undo history for such text also survives a restart. When you upgrade, RevPad reopens your files and tabs but skips undo history saved by v2.4 or earlier because those records may contain incorrect text.
 

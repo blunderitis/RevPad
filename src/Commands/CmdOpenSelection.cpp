@@ -92,8 +92,8 @@ HRESULT CCmdOpenSelection::IUICommandHandlerUpdateProperty(REFPROPERTYKEY key, c
         if (!path.empty())
         {
             wchar_t compactPath[100] = {};
-            PathCompactPathEx(compactPath, path.c_str(), 30, 0);
-            std::wstring tip = CStringUtils::Format(L"%s \"%s\"", static_cast<LPCWSTR>(label), compactPath);
+            const auto compact = PathCompactPathEx(compactPath, path.c_str(), 30, 0);
+            std::wstring tip = CStringUtils::Format(L"%s \"%s\"", static_cast<LPCWSTR>(label), compact ? compactPath : path.c_str());
             return UIInitPropertyFromString(UI_PKEY_Label, tip.c_str(), pPropVarNewValue);
         }
         else

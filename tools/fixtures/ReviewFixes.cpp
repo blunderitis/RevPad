@@ -1,4 +1,5 @@
 #include "../../src/ClangProtocol.h"
+#include "../../src/EditorCharacter.h"
 #include "../../src/gtk/TextFormat.h"
 #include "../../src/gtk/DocumentFile.h"
 #include "../../src/gtk/Application.h"
@@ -27,6 +28,8 @@
 #include <sys/xattr.h>
 #endif
 #include <iostream>
+#include "../../src/gtk/FolderSearch.h"
+#include "../../src/Review/OutputCapture.h"
 
 namespace fs = std::filesystem;
 static void check(bool result, const char* message)
@@ -121,7 +124,12 @@ static void files(const fs::path& root)
     draft.lease.reset();
     auto recovered = readDrafts(true);
     check(recovered.size() == 1 && recovered.front().text == "latest", "recovered wrong revision");
-    check(removeDraft(recovered.front().path, &error), "draft cleanup");
+    check(!readDraft(draft.path, true), "reopen stole a leased draft");
+    recovered.clear();
+    check(!readDraft(draft.path, true, 1) && fs::exists(draft.path), "oversized draft discarded");
+    auto retry = readDraft(draft.path, true);
+    check(retry && retry->text == "latest", "retry lost the draft");
+    check(removeDraft(draft.path, &error), "draft cleanup");
 
     auto& prefs = Preferences::get();
     prefs.setNumber("first", 1);
@@ -143,6 +151,20 @@ static void files(const fs::path& root)
           g_key_file_get_integer(config, "editor", "first", nullptr) == 7 &&
           g_key_file_get_integer(config, "editor", "second", nullptr) == 9 &&
           g_key_file_get_integer(config, "editor", "other", nullptr) == 23, "settings merge");
+    g_key_file_unref(config);
+    // A concurrent writer added undo after our baseline was read.
+    std::ofstream(ini, std::ios::app) << "\n[session-undo]\n0=other-document\n";
+    EditorSession next;
+    next.files.push_back({"file:///second", 0, 0, 0});
+    const int held = open((ini.string() + ".lock").c_str(), O_RDWR);
+    check(held >= 0 && flock(held, LOCK_EX | LOCK_NB) == 0, "session lock");
+    check(!prefs.setSession(next), "reported a pending session write as successful");
+    close(held);
+    check(prefs.setSession(next), "session retry");
+    config = g_key_file_new();
+    check(g_key_file_load_from_file(config, ini.c_str(), G_KEY_FILE_NONE, &error) &&
+          !g_key_file_has_key(config, "session-undo", "0", nullptr) &&
+          g_key_file_get_integer(config, "editor", "other", nullptr) == 23, "mixed two sessions");
     g_key_file_unref(config);
     const std::string invalid = "[editor]\nfirst=7\ninvalid line\n";
     std::ofstream(ini) << invalid;
@@ -266,6 +288,29 @@ static void editing(const fs::path& root)
     std::string empty;
     prepareSave(empty, rules, Scintilla::EndOfLine::Lf, editor);
     check(empty.empty(), "empty save added newline");
+    editor.SetText("a  \nb\t");
+    editor.EmptyUndoBuffer();
+    editor.SetSel(3, 1);
+    auto staged = text();
+    rules.trim = true;
+    auto edits = prepareSave(staged, rules, Scintilla::EndOfLine::Lf, editor);
+    check(staged == "a\nb\n" && text() == "a  \nb\t" && !editor.CanUndo() &&
+          editor.Anchor() == 3 && editor.CurrentPos() == 1, "staging modified the live editor");
+    edits.apply(editor);
+    check(text() == staged, "save edits differ from written bytes");
+    editor.Undo();
+    check(text() == "a  \nb\t" && !editor.CanUndo(), "save edits did not undo together");
+    editor.Redo();
+    check(text() == staged, "could not redo save edits");
+    editor.SetText("é語🌙");
+    for (int byte = 0; byte < 9; ++byte)
+        check(editorCharacterAt(editor, byte) == (byte < 2 ? "é" : byte < 5 ? "語" : "🌙"),
+              "script character read split a UTF-8 sequence");
+    check(editorCharacterAt(editor, -1).empty() && editorCharacterAt(editor, 9).empty(),
+          "script character read outside the document");
+    const std::string family = "Noto Sans Mono CJK Japanese Regular 日本語";
+    editor.StyleSetFont(0, family.c_str());
+    check(editor.StyleGetFont(0) == family, "multibyte font family was truncated");
     editor.SetText("a\rb\nc\n");
     editor.SetEOLMode(Scintilla::EndOfLine::Lf);
     const auto base = std::make_shared<const std::string>("a\n\nc\n");
@@ -414,6 +459,22 @@ int main()
         std::ofstream(root / "b.h") << "\n";
         std::ofstream(root / "includes.cpp") << "#import \"a.h\"\n#include_next \"b.h\"\n";
         check(Includes::Scan(root, root / "includes.cpp", {}, false).edges.size() == 2, "include graph");
+        std::string line(479, 'x');
+        line += "東京" + std::string(1024 * 1024, 'x');
+        const auto preview = searchPreviewMarkup(line, 0, line.size());
+        check(preview.size() < 512 && preview.ends_with("</b> …") && g_utf8_validate(preview.c_str(), -1, nullptr),
+              "preview did not truncate at a UTF-8 boundary");
+        check(searchPreviewMarkup("a<b", 1, 2) == "a<b>&lt;</b>b", "preview escaped markup incorrectly");
+        auto log = root / "compiler.log";
+        std::ofstream(log, std::ios::binary) << std::string(65535, 'x') << "語" << std::string(85000, 'x');
+        std::vector<std::string> lines;
+        ReviewPlatform::OutputLine sink = [&](const std::string& value) { lines.push_back(value); };
+        ReviewPlatform::OutputCapture capture(log, sink);
+        check(capture.poll(), "could not drain compiler output");
+        std::ofstream(log, std::ios::binary | std::ios::app) << "end\nnext\n";
+        capture.finish();
+        check(lines.size() == 2 && lines[0] == std::string(65535, 'x') + " [line truncated]" &&
+              lines[1] == "next", "long diagnostic swallowed the next line");
         editorConfig(root);
         files(root);
         git(root);

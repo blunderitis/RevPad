@@ -21,6 +21,7 @@
 
 #include <windows.h>
 #include <msi.h>
+#include <memory>
 #include <msiquery.h>
 #include <shlwapi.h>
 
@@ -47,20 +48,24 @@ UINT __stdcall MsgBox(MSIHANDLE /*hModule*/)
     return ERROR_SUCCESS;
 }
 
+static std::unique_ptr<wchar_t[]> ReadProperty(MSIHANDLE module, const wchar_t* name)
+{
+    DWORD length = 0;
+    wchar_t empty[] = L"";
+    if (MsiGetPropertyW(module, name, empty, &length) != ERROR_MORE_DATA || !length || length == MAXDWORD)
+        return {};
+    ++length;
+    auto value = std::make_unique<wchar_t[]>(length);
+    if (MsiGetPropertyW(module, name, value.get(), &length) != ERROR_SUCCESS || !length)
+        return {};
+    return value;
+}
+
 UINT __stdcall RegisterSparsePackage(MSIHANDLE hModule)
 {
-    DWORD   len = 0;
-    wchar_t emptyString[1]{};
-    MsiGetPropertyW(hModule, L"INSTALLDIR", emptyString, &len);
-    auto sparseExtPath = std::make_unique<wchar_t[]>(len + 1LL);
-    len += 1;
-    MsiGetPropertyW(hModule, L"INSTALLDIR", sparseExtPath.get(), &len);
-
-    len = 0;
-    MsiGetPropertyW(hModule, L"SPARSEPACKAGEFILE", emptyString, &len);
-    auto sparsePackageFile = std::make_unique<wchar_t[]>(len + 1LL);
-    len += 1;
-    MsiGetPropertyW(hModule, L"SPARSEPACKAGEFILE", sparsePackageFile.get(), &len);
+    auto sparseExtPath = ReadProperty(hModule, L"INSTALLDIR");
+    auto sparsePackageFile = ReadProperty(hModule, L"SPARSEPACKAGEFILE");
+    if (!sparseExtPath || !sparsePackageFile) return ERROR_INSTALL_FAILURE;
 
     std::wstring sSparsePackagePath = sparseExtPath.get();
     sSparsePackagePath += L"\\";
@@ -91,12 +96,8 @@ UINT __stdcall RegisterSparsePackage(MSIHANDLE hModule)
 
 UINT __stdcall UnregisterSparsePackage(MSIHANDLE hModule)
 {
-    DWORD   len = 0;
-    wchar_t emptyString[1]{};
-    MsiGetPropertyW(hModule, L"SPARSEPACKAGENAME", emptyString, &len);
-    auto sparsePackageName = std::make_unique<wchar_t[]>(len + 1LL);
-    len += 1;
-    MsiGetPropertyW(hModule, L"SPARSEPACKAGENAME", sparsePackageName.get(), &len);
+    auto sparsePackageName = ReadProperty(hModule, L"SPARSEPACKAGENAME");
+    if (!sparsePackageName) return ERROR_INSTALL_FAILURE;
 
     PackageManager                                                    packageManager;
     Collections::IIterable<winrt::Windows::ApplicationModel::Package> packages;

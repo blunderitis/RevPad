@@ -23,8 +23,8 @@ fs::path temporaryDirectory()
     GUID id{};
     if (FAILED(CoCreateGuid(&id)))
         throw std::runtime_error("Cannot create review directory");
-    wchar_t guid[40];
-    StringFromGUID2(id, guid, 40);
+    wchar_t guid[40]{};
+    if (!StringFromGUID2(id, guid, 40)) throw std::runtime_error("Cannot format review directory name");
     auto path = fs::temp_directory_path() / (L"RevPadReview-"s + guid);
     if (!fs::create_directory(path))
         throw std::runtime_error("Cannot create review directory");

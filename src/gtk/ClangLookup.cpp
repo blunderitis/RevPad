@@ -250,15 +250,10 @@ private:
     {
         std::unique_ptr<GDataInputStream, decltype(&g_object_unref)> stream(
             g_data_input_stream_new(g_subprocess_get_stdout_pipe(process)), g_object_unref);
-        g_data_input_stream_set_newline_type(stream.get(), G_DATA_STREAM_NEWLINE_TYPE_CR_LF);
         auto readLine = [&](std::string& line) {
-            gsize size;
-            std::unique_ptr<gchar, decltype(&g_free)> header(
-                g_data_input_stream_read_line(stream.get(), &size, io.get(), nullptr), g_free);
-            if (!header)
-                return false;
-            line.assign(header.get(), size);
-            return true;
+            return ClangProtocol::readHeaderLine(line, [&] {
+                return g_buffered_input_stream_read_byte(G_BUFFERED_INPUT_STREAM(stream.get()), io.get(), nullptr);
+            });
         };
         while (auto length = ClangProtocol::contentLength(readLine))
         {

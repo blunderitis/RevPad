@@ -279,50 +279,7 @@ void applyIndentSettings(Scintilla::ScintillaCall& editor, const FileRules& rule
 
 SaveEdits prepareSave(std::string& text, const FileRules& rules, Scintilla::EndOfLine eol, Scintilla::ScintillaCall& editor)
 {
-    SaveEdits edits;
-    if (rules.trim)
-    {
-        size_t output = 0;
-        size_t start = 0;
-        const auto lines = editor.LineCount();
-        for (Scintilla::Line row = 0; row < lines; ++row)
-        {
-            auto end = static_cast<size_t>(editor.LineEndPosition(row));
-            auto trimmed = end;
-            while (trimmed > start && (text[trimmed - 1] == ' ' || text[trimmed - 1] == '\t')) --trimmed;
-            if (trimmed < end)
-                edits.spaces.emplace_back(trimmed, end - trimmed);
-            auto count = trimmed - start;
-            if (output != start && count)
-                std::char_traits<char>::move(text.data() + output, text.data() + start, count);
-            output += count;
-            size_t next = row + 1 == lines ? text.size() : static_cast<size_t>(editor.PositionFromLine(row + 1));
-            while (end < next) text[output++] = text[end++];
-            start = end;
-        }
-        text.resize(output);
-    }
-    bool unicode = editor.LineEndTypesActive() == Scintilla::LineEndType::Unicode;
-    bool terminated = text.ends_with('\r') || text.ends_with('\n') ||
-                      (unicode && (text.ends_with("\xc2\x85") || text.ends_with("\xe2\x80\xa8") || text.ends_with("\xe2\x80\xa9")));
-    if (rules.finalNewline && !text.empty() && !terminated)
-    {
-        edits.newline = eol == Scintilla::EndOfLine::CrLf ? "\r\n" : eol == Scintilla::EndOfLine::Cr ? "\r" : "\n";
-        text += edits.newline;
-    }
-    return edits;
-}
-
-void SaveEdits::apply(Scintilla::ScintillaCall& editor) const
-{
-    if (spaces.empty() && newline.empty())
-        return;
-    editor.BeginUndoAction();
-    for (auto it = spaces.rbegin(); it != spaces.rend(); ++it)
-        editor.DeleteRange(it->first, it->second);
-    if (!newline.empty())
-        editor.AppendText(newline.size(), newline.data());
-    editor.EndUndoAction();
+    return prepareSaveText(text, rules.trim, rules.finalNewline, eol, editor);
 }
 
 bool loadText(GFile* file, std::string& text, Encoding& encoding, gchar** etag, GError** error, std::string* digest, std::optional<Encoding> hint)

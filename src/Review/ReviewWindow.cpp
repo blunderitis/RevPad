@@ -159,8 +159,8 @@ void paintButton(State& s, const DRAWITEMSTRUCT& d)
     FillRect(dc, &rc, (HBRUSH)GetStockObject(DC_BRUSH));
     SetDCBrushColor(dc, s.border);
     FrameRect(dc, &rc, (HBRUSH)GetStockObject(DC_BRUSH));
-    wchar_t label[80];
-    GetWindowTextW(d.hwndItem, label, 80);
+    wchar_t label[80]{};
+    if (!GetWindowTextW(d.hwndItem, label, _countof(label))) label[0] = 0;
     SetTextColor(dc, ink);
     SetBkMode(dc, TRANSPARENT);
     DrawTextW(dc, label, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

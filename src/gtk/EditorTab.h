@@ -92,6 +92,7 @@ constexpr char pendingDocumentTag[] = "\nnew-document";
 
 struct ClosedTab
 {
+    bool operator==(const ClosedTab&) const = default;
     std::string uri, draftPath;
     Scintilla::Position anchor, caret;
     Scintilla::Line firstVisible;
@@ -150,7 +151,7 @@ void deleteFile(GSimpleAction*, GVariant*, gpointer data);
 void tabCommand(GSimpleAction* action, GVariant* parameter, gpointer data);
 void loadSession(GtkApplication* app, bool restoreFolder = true);
 void sessionCommand(GSimpleAction* action, GVariant*, gpointer data);
-void saveSession(GtkWidget* frame, EditorTab* selected);
+bool saveSession(GtkWidget* frame, EditorTab* selected, bool quitting = false);
 void queueSessionSave(GtkNotebook*, GtkWidget*, guint, gpointer);
 void cancelSessionSave(GtkWidget*, gpointer);
 gboolean closeWindow(GtkWidget* frame, GdkEvent*, gpointer);

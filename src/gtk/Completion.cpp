@@ -256,7 +256,7 @@ void Completion::suggestCalculation()
     if (error || !std::isfinite(value)) return;
 
     char decimal[G_ASCII_DTOSTR_BUF_SIZE + 320];
-    g_ascii_formatd(decimal, sizeof(decimal), "%f", value);
+    if (!g_ascii_formatd(decimal, sizeof(decimal), "%f", value)) return;
     std::string list(decimal);
     // LLONG_MAX rounds up when converted to double. Use an exclusive upper bound.
     constexpr double minimum = static_cast<double>(std::numeric_limits<long long>::lowest());

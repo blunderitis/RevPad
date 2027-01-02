@@ -97,6 +97,7 @@ public:
     bool                           m_bIsWriteProtected;
     bool                           m_bDoSaveAs; ///< even if m_path is set, always ask where to save
     FILETIME                       m_lastWriteTime;
+    std::string                    m_diskDigest;
     CPosData                       m_position;
     TabSpace                       m_tabSpace;
     Scintilla::Bidirectional       m_readDir;

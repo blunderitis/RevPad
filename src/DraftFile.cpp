@@ -80,16 +80,20 @@ bool DraftFile::Write(std::string_view bytes, const DraftOrigin& origin) const
     if (m_path.extension() == L".named")
     {
         // Fixed-width Windows fields, followed by the UTF-16 path and exact editor bytes.
-        const std::array<uint32_t, 8> header = {1, static_cast<uint32_t>(origin.path.size()),
+        const std::array<uint32_t, 8> header = {2, static_cast<uint32_t>(origin.path.size()),
             origin.writeTime.dwLowDateTime, origin.writeTime.dwHighDateTime,
             static_cast<uint32_t>(origin.encoding), static_cast<uint32_t>(origin.encodingSaving),
             static_cast<uint32_t>(origin.eol), (origin.bom ? 1u : 0u) | (origin.bomSaving ? 2u : 0u) | (origin.detached ? 4u : 0u)};
-        ok = !origin.path.empty() && write(reinterpret_cast<const char*>(header.data()), sizeof(header)) &&
-             write(reinterpret_cast<const char*>(origin.path.data()), origin.path.size() * sizeof(wchar_t));
+        const auto digestLength = static_cast<uint32_t>(origin.digest.size());
+        ok = !origin.path.empty() && origin.path.size() <= 32767 &&
+             (origin.digest.empty() || origin.digest.size() == 64) && write(reinterpret_cast<const char*>(header.data()), sizeof(header)) &&
+             write(reinterpret_cast<const char*>(origin.path.data()), origin.path.size() * sizeof(wchar_t)) &&
+             write(reinterpret_cast<const char*>(&digestLength), sizeof(digestLength)) &&
+             write(origin.digest.data(), digestLength);
     }
     const bool flushed = ok && write(bytes.data(), bytes.size()) && FlushFileBuffers(file);
-    CloseHandle(file);
-    if (flushed && MoveFileExW(temp.c_str(), m_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    const bool closed = CloseHandle(file) != FALSE;
+    if (flushed && closed && MoveFileExW(temp.c_str(), m_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return true;
     DeleteFileW(temp.c_str());
     return false;
@@ -104,13 +108,23 @@ bool DraftFile::Read(std::string& bytes, DraftOrigin& origin) const
     if (m_path.extension() == L".named")
     {
         std::array<uint32_t, 8> header{};
-        if (!input.read(reinterpret_cast<char*>(header.data()), sizeof(header)) || header[0] != 1 ||
+        if (!input.read(reinterpret_cast<char*>(header.data()), sizeof(header)) || (header[0] != 1 && header[0] != 2) ||
             !header[1] || header[1] > 32767 || header[6] > 3 || header[7] > 7)
             return false;
         origin.path.resize(header[1]);
         if (!input.read(reinterpret_cast<char*>(origin.path.data()), header[1] * sizeof(wchar_t)) ||
             origin.path.find(L'\0') != std::wstring::npos || !fs::path(origin.path).is_absolute())
             return false;
+        origin.digest.clear();
+        if (header[0] == 2)
+        {
+            uint32_t length = 0;
+            if (!input.read(reinterpret_cast<char*>(&length), sizeof(length)) || (length != 0 && length != 64))
+                return false;
+            origin.digest.resize(length);
+            if (!input.read(origin.digest.data(), length) ||
+                origin.digest.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
+        }
         origin.writeTime = {header[2], header[3]};
         origin.encoding = static_cast<int>(header[4]);
         origin.encodingSaving = static_cast<int>(header[5]);

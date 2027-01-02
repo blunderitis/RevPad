@@ -633,21 +633,30 @@ void reopen(GSimpleAction*, GVariant*, gpointer data)
     auto& closed = closedTabs(frame);
     if (closed.empty())
         return;
-    auto entry = std::move(closed.back());
-    closed.pop_back();
-    syncReopen(frame);
-    auto* file = entry.uri.empty() ? nullptr : g_file_new_for_uri(entry.uri.c_str());
+    const auto entry = closed.back();
     auto* app = gtk_window_get_application(GTK_WINDOW(frame));
-    auto drafts = entry.draftPath.empty() ? std::vector<Draft>{} : readDrafts(true);
-    auto draft = std::find_if(drafts.begin(), drafts.end(), [&](const Draft& d) { return d.path == entry.draftPath; });
-    if (draft != drafts.end())
-        openDocument(app, file, &*draft);
-    else if (file)
-        showWindow(app, file);
-    auto* tab = currentTab(frame);
-    if (tab && ((file && tab->file && g_file_equal(file, tab->file)) ||
-                (!entry.draftPath.empty() && tab->draftPath == entry.draftPath)))
+    std::optional<Draft> draft;
+    if (!entry.draftPath.empty())
     {
+        draft = readDraft(entry.draftPath, true);
+        if (!draft)
+        {
+            auto* dialog = gtk_message_dialog_new(GTK_WINDOW(frame), GTK_DIALOG_MODAL,
+                GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE, "The draft is unavailable. Try reopening it later.");
+            gtk_dialog_run(GTK_DIALOG(dialog));
+            gtk_widget_destroy(dialog);
+            return;
+        }
+    }
+    auto* file = entry.uri.empty() ? nullptr : g_file_new_for_uri(entry.uri.c_str());
+    if (draft) openDocument(app, file, &*draft);
+    else if (file) showWindow(app, file);
+    auto* tab = currentTab(frame);
+    if (tab && !closed.empty() && closed.back() == entry &&
+        (draft ? tab->draftPath == entry.draftPath : file && tab->file && g_file_equal(file, tab->file)))
+    {
+        closed.pop_back();
+        syncReopen(frame);
         auto length = tab->editor.Length();
         tab->editor.SetSel(std::min(entry.anchor, length), std::min(entry.caret, length));
         tab->editor.SetFirstVisibleLine(entry.firstVisible);
@@ -689,9 +698,10 @@ bool closeTab(EditorTab& tab)
 void deleteFile(GSimpleAction*, GVariant*, gpointer data)
 {
     auto& tab = *currentTab(data);
-    if (!tab.file) return;
+    if (!tab.file || tab.needsSaveAs || tab.saving || tab.closing) return;
+    std::unique_ptr<GFile, decltype(&g_object_unref)> confirmed(G_FILE(g_object_ref(tab.file)), g_object_unref);
     auto* parent = GTK_WINDOW(tab.frame);
-    auto* name = g_file_get_parse_name(tab.file);
+    auto* name = g_file_get_parse_name(confirmed.get());
     auto* dialog = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
         GTK_BUTTONS_NONE, "Move %s to the Trash?", name);
     g_free(name);
@@ -699,10 +709,14 @@ void deleteFile(GSimpleAction*, GVariant*, gpointer data)
     gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
     auto response = gtk_dialog_run(GTK_DIALOG(dialog));
     gtk_widget_destroy(dialog);
-    if (response != GTK_RESPONSE_ACCEPT || cancelClose(tab))
+    auto sameTarget = [&] {
+        return currentTab(data) == &tab && !tab.closing && tab.file && !tab.needsSaveAs &&
+               g_file_equal(confirmed.get(), tab.file);
+    };
+    if (response != GTK_RESPONSE_ACCEPT || !sameTarget() || cancelClose(tab) || !sameTarget())
         return;
     GError* error = nullptr;
-    if (!g_file_trash(tab.file, nullptr, &error))
+    if (!g_file_trash(confirmed.get(), nullptr, &error))
     {
         tab.keepDraft = false;
         dialog = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
@@ -799,7 +813,7 @@ std::string sessionId(EditorTab& tab)
     return location(tab).uri;
 }
 
-void saveSession(GtkWidget* frame, EditorTab* selected)
+bool saveSession(GtkWidget* frame, EditorTab* selected, bool quitting)
 {
     EditorSession session;
     if (auto* folder = workspaceFolder(workspacePane(frame)))
@@ -813,7 +827,7 @@ void saveSession(GtkWidget* frame, EditorTab* selected)
     {
         auto& tab = *tabAt(book, i);
         auto uri = location(tab).uri;
-        const bool hasDraft = tab.keepDraft || (tab.modified() && !tab.draftPath.empty());
+        const bool hasDraft = tab.keepDraft || (!quitting && tab.modified() && !tab.draftPath.empty());
         if (uri.empty() && !hasDraft) continue;
         if (&tab == selected)
             session.active = hasDraft ? sessionId(tab) : uri;
@@ -826,7 +840,7 @@ void saveSession(GtkWidget* frame, EditorTab* selected)
             file.folds.push_back(line);
         session.files.push_back(std::move(file));
     }
-    Preferences::get().setSession(session);
+    return Preferences::get().setSession(session);
 }
 
 static gboolean saveOpenTabs(gpointer window)
@@ -985,9 +999,6 @@ gboolean closeWindow(GtkWidget* frame, GdkEvent*, gpointer)
                 return TRUE;
         }
     }
-    for (int i = 0; i < gtk_notebook_get_n_pages(book); ++i)
-        if (!finishClose(*tabAt(book, i)))
-            return TRUE;
     auto& prefs = Preferences::get();
     auto* normal = static_cast<GdkRectangle*>(g_object_get_data(G_OBJECT(frame), "normal-size"));
     prefs.setNumber("window-width", normal->width);
@@ -997,7 +1008,20 @@ gboolean closeWindow(GtkWidget* frame, GdkEvent*, gpointer)
     if (gtk_widget_get_visible(workspace))
         prefs.setNumber("workspace-width", gtk_paned_get_position(GTK_PANED(gtk_widget_get_parent(workspace))));
     cancelSessionSave(frame, nullptr);
-    saveSession(frame, selected);
+    if (!saveSession(frame, selected, true))
+    {
+        auto* dialog = gtk_message_dialog_new(GTK_WINDOW(frame), GTK_DIALOG_MODAL,
+            GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "Could not save the session. Keep the window open to retry?");
+        gtk_dialog_add_buttons(GTK_DIALOG(dialog), "_Keep Open", GTK_RESPONSE_CANCEL,
+                               "Close Without Saving _Session", GTK_RESPONSE_ACCEPT, nullptr);
+        gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+        const auto response = gtk_dialog_run(GTK_DIALOG(dialog));
+        gtk_widget_destroy(dialog);
+        if (response != GTK_RESPONSE_ACCEPT) return TRUE;
+    }
+    for (int i = 0; i < gtk_notebook_get_n_pages(book); ++i)
+        if (!finishClose(*tabAt(book, i)))
+            return TRUE;
     return FALSE;
 }
 

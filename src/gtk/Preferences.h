@@ -38,7 +38,7 @@ public:
     GtkPageSetup* pageSetup() const;
     void setPageSetup(GtkPageSetup* setup);
     EditorSession session() const;
-    void setSession(const EditorSession& session);
+    bool setSession(const EditorSession& session);
     std::string excludedSearchFolders() const;
     void setExcludedSearchFolders(const std::string& folders);
     std::string spellLanguage() const;
@@ -66,7 +66,8 @@ public:
 private:
     Preferences();
     ~Preferences();
-    void flush();
+    bool flush();
+    bool sessionPending = false;
     guint retryFlush = 0;
     GKeyFile* config;
     std::map<std::pair<std::string, std::string>, std::string> baseline;

@@ -186,10 +186,11 @@ void CMainWindow::ShowTablistDropdown(HWND hWnd, int offsetX, int offsetY, bool 
                 {
                     wchar_t     pathBuf[30] = {0};
                     const auto& doc         = m_docManager.GetDocumentFromID(m_tabBar.GetIDFromIndex(tabIndex));
-                    PathCompactPathEx(pathBuf, CPathUtils::GetParentDirectory(doc.m_path).c_str(), _countof(pathBuf), 0);
+                    const auto parent = CPathUtils::GetParentDirectory(doc.m_path);
+                    const auto compact = PathCompactPathEx(pathBuf, parent.c_str(), _countof(pathBuf), 0);
                     auto text = CStringUtils::Format(L"%s (%s)",
                                                      tabTitle.c_str(),
-                                                     pathBuf);
+                                                     compact ? pathBuf : parent.c_str());
                     tablist.insert(std::make_pair(text, tabIndex + 1));
                     tablistTab[tabIndex + 1] = text;
                 }

@@ -244,7 +244,8 @@ void updateTitle(EditorTab& window)
         for (auto key : {"copy-name", "copy-dir", "copy-path", "file-properties", "delete-file", "reload-as", "reveal-file"})
         {
             auto* action = g_action_map_lookup_action(G_ACTION_MAP(window.frame), key);
-            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), window.file != nullptr);
+            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), window.file &&
+                (!g_str_equal(key, "delete-file") || !window.needsSaveAs));
         }
         auto* follow = g_action_map_lookup_action(G_ACTION_MAP(window.frame), "follow-file");
         g_simple_action_set_enabled(G_SIMPLE_ACTION(follow), window.file && g_file_is_native(window.file) && !window.modified());
@@ -319,6 +320,8 @@ bool snapshot(EditorTab& tab)
             tab.draftLease.reset();
         }
     }
+    else if (static_cast<size_t>(tab.editor.Length()) > recoveryBudget)
+        g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_FAILED, draftLimitMessage);
     else
     {
         gchar* uri = tab.file ? g_file_get_uri(tab.file) : nullptr;
@@ -1410,11 +1413,16 @@ void showWindow(GtkApplication* app, GFile* file)
 
 void restoreDrafts(GtkApplication* app)
 {
-    auto drafts = readDrafts(true);
-    if (drafts.empty()) return;
+    auto paths = draftPaths();
+    if (paths.empty()) return;
+    size_t remaining = recoveryBudget;
     auto session = Preferences::get().session();
-    for (const auto& draft : drafts)
+    for (const auto& path : paths)
     {
+        auto record = readDraft(path, true, remaining);
+        if (!record) continue;
+        const auto& draft = *record;
+        remaining -= draft.text.size();
         auto* file = draft.uri.empty() ? nullptr : g_file_new_for_uri(draft.uri.c_str());
         openDocument(app, file, &draft);
         auto* frame = gtk_application_get_active_window(app);

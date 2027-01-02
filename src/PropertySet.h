@@ -16,7 +16,7 @@
 //
 #pragma once
 
-constexpr int MAX_RESOURCE_LENGTH = 256;
+#include <string>
 #include <uiribbon.h>
 
 // The implementation of IUISimplePropertySet. This handles all of the properties used for the
@@ -54,14 +54,13 @@ private:
         , m_commandType(UI_COMMANDTYPE_UNKNOWN)
         , m_cRef(1)
     {
-        m_wszLabel[0] = L'\0';
     }
 
     ~CPropertySet()
     {
     }
 
-    WCHAR          m_wszLabel[MAX_RESOURCE_LENGTH]; // Used for items and categories.
+    std::wstring   m_wszLabel; // Used for items and categories.
     int            m_categoryId;                    // Used for items, categories, and commands.
     IUIImagePtr    m_pImgItem;                      // Used for items only.
     int            m_commandId;                     // Used for commands only.

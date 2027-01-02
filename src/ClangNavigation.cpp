@@ -157,14 +157,7 @@ struct ClangNavigation::Server
             winrt::init_apartment();
             OnOutOfScope(winrt::uninit_apartment());
             auto readLine = [&](std::string& line) {
-                char header[256];
-                if (!file || !fgets(header, sizeof(header), file))
-                    return false;
-                line = header;
-                if (!line.ends_with("\r\n"))
-                    return false;
-                line.resize(line.size() - 2);
-                return true;
+                return file && ClangProtocol::readHeaderLine(line, [&] { return fgetc(file); });
             };
             while (auto size = ClangProtocol::contentLength(readLine))
             {
