@@ -103,7 +103,7 @@ if ($Draft) {
             throw "Use the coordinated release workflow for $tag. This script cannot replace its draft."
         }
         if (!$details.isDraft -and $Publish -and $tagRefs -and (($tagRefs -split "\s+") -contains $commit)) {
-            # Publication succeeded on a previous run. Resume asset verification and cleanup.
+            # Publication succeeded on a previous run. Resume asset verification.
         } elseif (!$details.isDraft -or $details.targetCommitish -ne $commit) {
             throw "A release already exists for $tag. Only a draft for this exact commit can be resumed."
         } else {
@@ -132,9 +132,5 @@ if ($Publish) {
             throw "Published asset failed verification: $asset."
         }
     }
-    foreach ($release in $releases) {
-        if (!$release.isDraft -and $release.tagName -match '^v(\d+\.\d+(?:\.\d+){0,2})$' -and [version]$Matches[1] -lt [version]$tag.Substring(1)) {
-            Run gh @('release','delete',$release.tagName,'--repo',$repo,'--yes')
-        }
-    }
+    Write-Host "Keep older releases until the website and FossHub checks in AGENTS.md pass."
 }

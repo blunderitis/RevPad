@@ -2,6 +2,8 @@
 
 RevPad is especially suited to editing and reviewing **C, C++, Rust, Go, and Scheme**. All five support syntax highlighting, Git change navigation, checkpoints, and review notes. For Scheme, open a `.scm` file or a `.sld` library and press F9 to jump to a change. RevPad can also recognize an extensionless script from its interpreter line or a form such as `(define-library …)`.
 
+[Install RevPad](#install) · [Build from source](#build)
+
 **Online help.** Press **F1** or choose **Online Help** in the command palette to open the [RevPad user guide](https://blunderitis.github.io/revpad/docs/) in your default browser. The Windows ribbon’s question mark and the Mac Help menu open the same guide.
 
 **Preferences.** Open Preferences from the compact toolbar or press Ctrl+Alt+Comma (Command+Option+Comma on macOS). Type part of a setting name and click its checkbox to change it. Changes are saved immediately.
@@ -162,17 +164,25 @@ Open a Git workspace and press **Alt+Shift+F8**. In the example below, `scale` g
 
 ## Install
 
-On Windows x64, choose **RevPad-2.4-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/blunderitis/RevPad/releases/latest)
+[Download RevPad from GitHub](https://github.com/blunderitis/RevPad/releases/latest) or choose a package [listed on FossHub](https://www.fosshub.com/RevPad.html). Before opening it, [verify the SHA-256 checksum](https://blunderitis.github.io/revpad/docs/install/#verify) for the exact filename. Git review requires Git on your PATH. Run `git --version` to check.
 
-## Build
+### Windows
 
-Open `RevPad.sln` in Visual Studio 2022 and build Release x64. The editor is written to `bin/Release64/bin/RevPad.exe`. To index RevPad itself, run `tools/ClangDatabase.ps1` after building. To build the Windows distribution packages, run `create-release.bat --package-only` from a checkout with submodules and the x64, x86, and ARM64 C++ tools installed.
+On x64, run `RevPad-2.4-x64-Setup.exe` and select **Install C/C++ navigation** if you want clangd. To run without installing, extract `RevPad-2.4-x64-portable.zip` into a writable directory and start `RevPad.exe`. Portable copies can use clangd on PATH or in `clangd/bin/` beside `RevPad.exe`. Standalone editor MSIs and portable ZIPs are available for x64, x86 and ARM64.
 
-### Linux preview
+### Linux x64
+
+Extract `RevPad-2.4-linux-x64.tar.gz` and run `RevPad/bin/revpad`. Keep the extracted directory together so Code Review can find its bundled Cppcheck engine. The package requires GTK 3, json-c, Hunspell 1.7 and TinyXML-2 (`libtinyxml2.so.10`) runtimes compatible with Ubuntu 24.04. Install a Hunspell dictionary for each spelling language you use.
+
+### macOS preview
+
+On an Apple Silicon Mac running macOS 26, extract `RevPad-2.4-macos-arm64.zip` and move `RevPad.app` to Applications. The preview is ad hoc signed and has no Apple notarization. macOS may block it.
+
+## Using RevPad on Linux and macOS
+
+On macOS, RevPad shares the Linux GTK 3 editor and runs through GTK’s Quartz backend. The Apple Silicon build produces a Finder-launchable `RevPad.app` with a system menu bar and Open With support. Use ⌘ for standard shortcuts such as Open, Save, and Find. Replace uses ⌘⇧H. RevPad’s two-key editor shortcuts still use Control.
 
 Known tool and workflow differences are tracked in [Linux and Windows differences](../LINUX-DIFFERENCES.md).
-
-Download `RevPad-2.4-linux-x64.tar.gz` from the release page. The Linux x64 CI artifact calls this archive `RevPad-Linux.tar.gz`. Extract it and run `RevPad/bin/revpad` on a system with the GTK 3, json-c, Hunspell 1.7, and TinyXML-2 runtimes compatible with Ubuntu 24.04. Install a Hunspell dictionary for each spelling language you use. Keep the extracted directory together so Code Review can find its bundled Cppcheck engine.
 
 Every command on the GTK ribbon has a keyboard shortcut that also works with the ribbon hidden. Hover over a command or open the command palette with Ctrl+Shift+P (Command+Shift+P on macOS) to see its default binding. Ctrl+F1 (Command+F1 on macOS) shows or hides the ribbon.
 
@@ -187,6 +197,16 @@ The editor reads RevPad's syntax definitions, follows EditorConfig indentation s
 Ctrl+Shift+T reopens a closed tab. **Other > Load Last Session** restores the files, active tab, selections, and workspace from your last clean exit. **Reopen Saved Tabs on Startup** is on by default.
 
 Modified documents are snapshotted every five seconds under `$XDG_DATA_HOME/revpad/drafts` (normally `~/.local/share/revpad/drafts`). Choose **Keep Draft** on close to resume next time. Recovery opens a separate copy if the original changed on disk.
+
+## Build
+
+### Windows build
+
+Open `RevPad.sln` in Visual Studio 2022 and build Release x64. The editor is written to `bin/Release64/bin/RevPad.exe`. To index RevPad itself, run `tools/ClangDatabase.ps1` after building. To build the Windows distribution packages, run `create-release.bat --package-only` from a checkout with submodules and the x64, x86, and ARM64 C++ tools installed.
+
+### Linux preview
+
+The Linux x64 CI artifact calls the packaged archive `RevPad-Linux.tar.gz`.
 
 Install Clang, CMake, Ninja, Python 3, pkg-config, GLib’s `glib-compile-resources` tool, and the development packages for GTK 3, json-c, Hunspell 1.7, and TinyXML-2. The first Linux build downloads and builds the pinned Cppcheck engine. Incremental builds reuse it. Git, ripgrep, and the optional language servers above are used by their respective features at runtime. Build from the repository root:
 
@@ -228,11 +248,7 @@ To build the relocatable archive with the same Cppcheck revision as Windows, run
 
 To install the executable, desktop entry, and application icons for your account, run `cmake --install build/linux --prefix "$HOME/.local"`.
 
-### macOS preview
-
-Download `RevPad-2.4-macos-arm64.zip` and extract `RevPad.app`. The Apple Silicon preview is ad hoc signed and has not been notarized by Apple.
-
-RevPad shares the Linux GTK 3 editor and runs through GTK’s Quartz backend. The Apple Silicon build produces a Finder-launchable `RevPad.app` with a system menu bar and Open With support. Use ⌘ for standard shortcuts such as Open, Save, and Find. Replace uses ⌘⇧H. RevPad’s two-key editor shortcuts still use Control.
+### macOS build
 
 Install the Xcode Command Line Tools and Homebrew, then build and package the app:
 
